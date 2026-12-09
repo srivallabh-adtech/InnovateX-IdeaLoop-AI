@@ -1,18 +1,42 @@
 """Fictional demo personas + the 8 organiser sample ideas (InnovateX 2026, p.3-5)."""
+import json
+import os
+from pathlib import Path
+
+from . import auth
 from .models import Idea, Revision, SessionLocal, StatusChange, User
 
-USERS = [
-    # id, name, email, role, department, title
-    (1, "Aarav Mehta", "aarav@nexus.demo", "employee", "QA", "QA Engineer"),
-    (2, "Priya Nair", "priya@nexus.demo", "employee", "Dev", "Software Engineer"),
-    (3, "Kabir Rao", "kabir@nexus.demo", "employee", "DevOps", "DevOps Engineer"),
-    (4, "Meera Iyer", "meera@nexus.demo", "employee", "DBA", "Database Administrator"),
-    (5, "Rohan Das", "rohan@nexus.demo", "employee", "PMO", "Project Manager"),
-    (6, "Sana Khan", "sana@nexus.demo", "employee", "Admin", "Facilities Lead"),
-    (7, "Dr. Ananya Bose", "ananya@nexus.demo", "reviewer", "Innovation Office", "Innovation Reviewer"),
-    (8, "Vikram Sethi", "vikram@nexus.demo", "reviewer", "Engineering", "Principal Architect"),
-    (9, "Nisha Kapoor", "nisha@nexus.demo", "admin", "Leadership", "Head of Innovation (Admin)"),
-]
+
+DEMO_USERS_FILE = Path(__file__).resolve().parents[1] / "demo-users.json"
+
+
+def load_demo_users(path: Path = DEMO_USERS_FILE) -> tuple[list[tuple], str]:
+    """The test users and their shared password, from server/demo-users.json. A mistake in the
+    file stops the server with a message that says what to fix."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        raise SystemExit(f"Missing {path}: it lists the test users Nexus creates on first start.")
+    except json.JSONDecodeError as e:
+        raise SystemExit(f"{path} is not valid JSON (line {e.lineno}, column {e.colno}): {e.msg}")
+    users, ids, emails = [], set(), set()
+    for n, u in enumerate(data.get("users") or [], 1):
+        try:
+            row = (int(u["id"]), u["name"].strip(), u["email"].strip().lower(), u["role"],
+                   u.get("department", "").strip(), u.get("title", "").strip())
+        except (KeyError, TypeError, ValueError, AttributeError):
+            raise SystemExit(f"{path}: user {n} needs id, name, email and role.")
+        if row[3] not in ("employee", "reviewer", "admin"):
+            raise SystemExit(f"{path}: user {n} ({row[2]}) has role '{row[3]}'; use employee, reviewer or admin.")
+        if row[0] in ids or row[2] in emails:
+            raise SystemExit(f"{path}: user {n} ({row[2]}) repeats an id or email.")
+        ids.add(row[0]); emails.add(row[2]); users.append(row)
+    if not any(r[3] == "admin" for r in users):
+        raise SystemExit(f"{path}: list at least one user with role admin.")
+    return users, str(data.get("password") or "")
+
+
+USERS, _FILE_PASSWORD = load_demo_users()   # id, name, email, role, department, title
 
 IDEAS = [
     ("IDEA-001", "Automated QA Environment Booking Bot", "QA",
@@ -59,3 +83,29 @@ def seed_if_empty() -> bool:
                                reason="Seeded sample submission"))
         s.commit()
         return True
+
+
+def demo_password() -> str:
+    """Password for the test users: "password" in server/demo-users.json, or NEXUS_DEMO_PASSWORD if set."""
+    pw = os.environ.get("NEXUS_DEMO_PASSWORD") or _FILE_PASSWORD
+    problems = auth.password_problems(pw)
+    if problems:
+        raise SystemExit(f"The test-user password in {DEMO_USERS_FILE.name} (or NEXUS_DEMO_PASSWORD) is too weak: "
+                         + "; ".join(problems))
+    return pw
+
+
+def ensure_credentials() -> list[str]:
+    """Give every account that has no password the shared demo password, with no forced change
+    (first start, or a database from before passwords existed). People an admin adds later get a
+    random temporary password by email instead and must choose their own at first sign-in."""
+    pw = demo_password()
+    done = []
+    with SessionLocal() as s:
+        for u in s.query(User).filter(User.password_hash.is_(None)).order_by(User.id):
+            u.password_hash = auth.hash_password(pw)
+            u.must_change_password = False
+            u.active = True if u.active is None else u.active
+            done.append(u.email)
+        s.commit()
+    return done

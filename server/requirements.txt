@@ -2,6 +2,8 @@
 fastapi>=0.115            # web API: routes, login check, uploads, WebSocket
 uvicorn[standard]>=0.32   # runs the FastAPI app on port 8000 (includes the WebSocket support)
 python-multipart>=0.0.12  # lets FastAPI receive file uploads (Excel import, voice recordings)
+PyJWT>=2.9                # signed session tokens (JWT, HS256)
+bcrypt>=4.2               # password hashing
 pydantic>=2.9             # request validation + the JSON schemas that force the AI's answer format
 sqlalchemy>=2.0           # database layer over SQLite (nexus.db)
 numpy>=2.1                # similarity maths on embeddings; audio samples for Whisper

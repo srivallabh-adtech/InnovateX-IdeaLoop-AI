@@ -2,10 +2,13 @@
 
 export type Role = "employee" | "reviewer" | "admin";
 export interface User { id: number; name: string; email: string; role: Role; department: string; title: string }
+/** What /api/auth/login and /api/auth/change-password return. */
+export interface SessionReply { token: string; user: User; expires_at: string; must_change_password: boolean }
 
 const TOKEN = "nexus.token";
 const USER = "nexus.user";
 const EXPIRES = "nexus.expires";
+const MUST_CHANGE = "nexus.pwc";
 
 export const session = {
   get token() { return typeof window === "undefined" ? null : localStorage.getItem(TOKEN); },
@@ -15,11 +18,16 @@ export const session = {
   },
   /** When the server ends this session (ISO time), set at login. */
   get expiresAt(): string | null { return typeof window === "undefined" ? null : localStorage.getItem(EXPIRES); },
-  set(token: string, user: User, expiresAt?: string) {
+  /** True while the user still has a temporary password (they must choose their own first). */
+  get mustChange(): boolean { return typeof window !== "undefined" && localStorage.getItem(MUST_CHANGE) === "1"; },
+  set(token: string, user: User, expiresAt?: string, mustChange = false) {
     localStorage.setItem(TOKEN, token); localStorage.setItem(USER, JSON.stringify(user));
     if (expiresAt) localStorage.setItem(EXPIRES, expiresAt); else localStorage.removeItem(EXPIRES);
+    if (mustChange) localStorage.setItem(MUST_CHANGE, "1"); else localStorage.removeItem(MUST_CHANGE);
   },
-  clear() { localStorage.removeItem(TOKEN); localStorage.removeItem(USER); localStorage.removeItem(EXPIRES); },
+  /** Store a reply from sign-in or a password change. */
+  apply(r: SessionReply) { this.set(r.token, r.user, r.expires_at, r.must_change_password); },
+  clear() { [TOKEN, USER, EXPIRES, MUST_CHANGE].forEach((k) => localStorage.removeItem(k)); },
 };
 
 /** Sign out locally and go to the sign-in page; `expired` shows "your session expired" there. */
@@ -46,7 +54,11 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
   if (!r.ok) {
     let msg = r.statusText, detail: any = null;
     try { const j = await r.json(); detail = j.detail; msg = typeof j.detail === "string" ? j.detail : JSON.stringify(j.detail); } catch {}
-    if (r.status === 401) endSession(/expired/i.test(msg));
+    if (r.status === 401 && session.token && !path.startsWith("/auth/")) endSession(/expired|ended/i.test(msg));
+    if (r.status === 403 && r.headers.get("x-nexus-password-change") === "required" && typeof window !== "undefined") {
+      localStorage.setItem(MUST_CHANGE, "1");
+      if (!location.pathname.startsWith("/change-password")) location.href = "/change-password";
+    }
     if (r.status >= 500 && detail == null)   // the proxy or server failed without a reason: say so plainly
       msg = "The server took too long or failed. Please try again; if it keeps happening, check that the Nexus API is running.";
     throw new ApiError(r.status, msg, detail);
@@ -75,7 +87,7 @@ export function wsUrl() {
 export const money = (n: number | null | undefined) =>
   n == null ? "-" : (n < 0 ? "-$" : "$") + Math.abs(Math.round(n)).toLocaleString();
 export const ago = (iso: string) => {
-  const t = new Date(iso.endsWith("Z") ? iso : iso + "Z").getTime();
+  const t = new Date(/(Z|[+-]\d\d:\d\d)$/.test(iso) ? iso : iso + "Z").getTime();   // server times are UTC, with or without an offset
   const s = Math.max(1, Math.round((Date.now() - t) / 1000));
   if (s < 60) return `${s}s ago`; if (s < 3600) return `${Math.round(s / 60)}m ago`;
   if (s < 86400) return `${Math.round(s / 3600)}h ago`; return `${Math.round(s / 86400)}d ago`;

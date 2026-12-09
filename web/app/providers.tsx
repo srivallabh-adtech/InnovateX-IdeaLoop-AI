@@ -13,7 +13,7 @@ function LiveBridge({ user, onToast, setLive }: { user: User | null; onToast: (t
   const qc = useQueryClient();
   const timer = useRef<any>(null);
   useEffect(() => {
-    if (!user) return;
+    if (!user || session.mustChange) return;
     let ws: WebSocket | null = null, alive = true, retry = 0, ping: any;
     const connect = () => {
       ws = new WebSocket(wsUrl());
@@ -36,7 +36,7 @@ function LiveBridge({ user, onToast, setLive }: { user: User | null; onToast: (t
     };
     connect();
     return () => { alive = false; clearInterval(ping); ws?.close(); };
-  }, [user?.id]);
+  }, [user]);   // a new session (sign-in, password change) reconnects with the new token
   return null;
 }
 
@@ -50,7 +50,11 @@ export default function Providers({ children }: { children: React.ReactNode }) {
   const router = useRouter();
 
   useEffect(() => { setUserState(session.user); setReady(true); }, []);
-  useEffect(() => { if (ready && !user && !path.startsWith("/login")) router.replace("/login"); }, [ready, user, path]);
+  useEffect(() => {
+    if (!ready) return;
+    if (!user && !path.startsWith("/login")) router.replace("/login");
+    else if (user && session.mustChange && !path.startsWith("/change-password")) router.replace("/change-password");   // temporary password: choose your own first
+  }, [ready, user, path]);
   // sign out exactly when the server-side session ends, even if the page is idle
   useEffect(() => {
     const at = user && session.expiresAt ? Date.parse(session.expiresAt) : NaN;
@@ -60,7 +64,7 @@ export default function Providers({ children }: { children: React.ReactNode }) {
     if (ms > 2 ** 31 - 1) return;   // longer than setTimeout allows; requests still get 401 then
     const t = setTimeout(() => endSession(true), ms);
     return () => clearTimeout(t);
-  }, [user?.id]);
+  }, [user]);
 
   const toast = useCallback((t: Omit<Toast, "id">) => {
     const id = Date.now() + Math.random();

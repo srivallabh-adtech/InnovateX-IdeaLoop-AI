@@ -26,7 +26,7 @@ if ($Uninstall) {
   Stop-Nexus
   foreach ($t in $tasks) { Unregister-ScheduledTask -TaskName $t -Confirm:$false -ErrorAction SilentlyContinue }
   Get-NetFirewallRule -DisplayName "Nexus *" -ErrorAction SilentlyContinue | Remove-NetFirewallRule
-  foreach ($v in "NEXUS_BIND", "NEXUS_SESSION_HOURS") { [Environment]::SetEnvironmentVariable($v, $null, "Machine") }
+  foreach ($v in "NEXUS_BIND", "NEXUS_SESSION_HOURS", "NEXUS_APP_URL") { [Environment]::SetEnvironmentVariable($v, $null, "Machine") }
   Write-Host "Nexus removed. Your data is still in $root\server (nexus.db, .secret)." -ForegroundColor Green
   return
 }
@@ -41,6 +41,13 @@ $env:NEXUS_BIND = $bind
 if ($SessionHours -le 0) { throw "-SessionHours must be greater than 0" }
 [Environment]::SetEnvironmentVariable("NEXUS_SESSION_HOURS", "$SessionHours", "Machine")   # read by the API at start
 $env:NEXUS_SESSION_HOURS = "$SessionHours"
+# the portal link put in welcome and reset emails: this server's address (unless already set by IT)
+$appUrl = [Environment]::GetEnvironmentVariable("NEXUS_APP_URL", "Machine")
+if (-not $appUrl) {
+  $appUrl = "http://$(if ($LocalOnly) { 'localhost' } else { $env:COMPUTERNAME }):3000"
+  [Environment]::SetEnvironmentVariable("NEXUS_APP_URL", $appUrl, "Machine")
+}
+$env:NEXUS_APP_URL = $appUrl
 
 Stop-Nexus
 Start-Sleep -Seconds 1
@@ -85,3 +92,8 @@ $name = if ($LocalOnly) { "localhost" } else { $env:COMPUTERNAME }
 Write-Host "Web portal:        http://${name}:3000" -ForegroundColor Green
 Write-Host "Desktop app server: http://${name}:8000   (build it with: scripts\build-desktop.ps1 -Server http://${name}:8000)" -ForegroundColor Green
 Write-Host "Nexus now starts at every boot and restarts itself if it stops. Sign-ins last $SessionHours hour(s)."
+Write-Host "Demo people sign in with password Adtech@2026 (or NEXUS_DEMO_PASSWORD, set before the first start)." -ForegroundColor Yellow
+$mailEnv = Join-Path $root "server\mail.env"
+$smtpHost = if (Test-Path $mailEnv) { (Select-String -Path $mailEnv -Pattern '^\s*NEXUS_SMTP_HOST\s*=\s*(\S+)' | Select-Object -First 1).Matches.Groups[1].Value } else { "" }
+if ($smtpHost) { Write-Host "Email: on, through $smtpHost (server\mail.env). Links in emails point to $appUrl. Check it with Users & Access > Send test email." -ForegroundColor Green }
+else { Write-Host "Email: off. Fill in server\mail.env (copy mail.env.example) to email new users their temporary password; until then the admin sees it once on screen." -ForegroundColor Yellow }

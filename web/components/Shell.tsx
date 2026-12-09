@@ -1,7 +1,7 @@
 "use client";
 import { useQuery } from "@tanstack/react-query";
 import clsx from "clsx";
-import { Activity, Boxes, Cpu, FlaskConical, Gauge, GitFork, Kanban, Lightbulb, LogOut, Orbit, Rocket, ShieldCheck } from "lucide-react";
+import { Activity, Boxes, Cpu, FlaskConical, Gauge, GitFork, Kanban, KeyRound, Lightbulb, LogOut, Orbit, Rocket, ShieldCheck, UsersRound } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import React from "react";
@@ -17,6 +17,7 @@ const NAV = [
   { href: "/simulation", label: "Digital Twin", icon: FlaskConical, roles: ["admin", "reviewer", "employee"] },
   { href: "/board", label: "Boards", icon: Kanban, roles: ["admin", "reviewer", "employee"] },
   { href: "/execution", label: "Execution + Impact", icon: Rocket, roles: ["admin", "reviewer", "employee"] },
+  { href: "/admin/users", label: "Users & Access", icon: UsersRound, roles: ["admin"] },
 ];
 
 export default function Shell({ children }: { children: React.ReactNode }) {
@@ -24,7 +25,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
   const path = usePathname();
   const router = useRouter();
   const { data: ai } = useQuery({ queryKey: ["ai-status"], queryFn: () => api("/ai/status"), refetchInterval: 30000, enabled: !!user });
-  if (path.startsWith("/login")) return <>{children}</>;
+  if (path.startsWith("/login") || path.startsWith("/change-password")) return <>{children}</>;
   if (!user) return null;
   return (
     <div className="hud-bg flex min-h-screen">
@@ -64,7 +65,8 @@ export default function Shell({ children }: { children: React.ReactNode }) {
             <div className="truncate text-sm text-white">{user.name}</div>
             <div className="text-[10px] uppercase tracking-wider text-hud/80">{user.role}</div>
           </div>
-          <button title="Switch persona" onClick={() => { setUser(null); router.push("/login"); }} className="text-slate-500 hover:text-hud cursor-pointer"><LogOut className="h-4 w-4" /></button>
+          <Link href="/change-password" title="Change password" className="text-slate-500 hover:text-hud"><KeyRound className="h-4 w-4" /></Link>
+          <button title="Sign out" onClick={() => { setUser(null); router.push("/login"); }} className="text-slate-500 hover:text-hud cursor-pointer"><LogOut className="h-4 w-4" /></button>
         </div>
       </aside>
       <main className="min-w-0 flex-1 px-7 py-6">{children}</main>

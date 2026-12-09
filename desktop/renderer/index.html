@@ -14,9 +14,30 @@
       <label for="server">Nexus server (API address)</label>
       <div class="server-row"><input id="server" placeholder="http://localhost:8000" /><button id="connect" class="btn">Connect</button></div>
       <div id="personas" class="personas"></div>
+      <form id="signin" class="hidden" novalidate>
+        <div class="field" id="fl-email"><label for="li-email">Work email</label><input id="li-email" type="email" autocomplete="username" maxlength="120" placeholder="name@company.com" /><div class="field-msg"><span class="msg"></span></div></div>
+        <div class="field" id="fl-pass"><label for="li-pass">Password</label><div class="pw-row"><input id="li-pass" type="password" autocomplete="current-password" maxlength="200" /><button type="button" class="btn ghost eye" data-eye="li-pass" title="Show password">👁</button></div><div class="field-msg"><span class="msg"></span></div></div>
+        <p id="signin-error" class="bad tiny hidden" role="alert"></p>
+        <button id="signin-btn" class="btn wide" type="submit">Sign in</button>
+        <p class="muted tiny center">Forgot your password or locked out? Ask your Nexus administrator to reset it.</p>
+      </form>
       <p id="login-note" class="warn tiny"></p>
-      <p class="muted tiny">Fictional demo personas. Your company SSO would plug in here.</p>
+      <p class="muted tiny">Accounts are created by an administrator in the web portal (Users &amp; Access).</p>
     </div>
+  </section>
+
+  <!-- first sign-in (temporary password) or a voluntary password change -->
+  <section id="pwc" class="screen hidden">
+    <form class="login-card panel corners" id="pwc-form" novalidate>
+      <div class="logo"><div class="orb"></div><div><b id="pwc-title">Choose your password</b><small id="pwc-sub">FINISH SETTING UP YOUR ACCOUNT</small></div></div>
+      <div class="field" id="fp-cur"><label for="pw-cur" id="pw-cur-label">Temporary password (from your email)</label><div class="pw-row"><input id="pw-cur" type="password" autocomplete="current-password" maxlength="200" /><button type="button" class="btn ghost eye" data-eye="pw-cur,pw-new,pw-new2" title="Show passwords">👁</button></div><div class="field-msg"><span class="msg"></span></div></div>
+      <div class="field" id="fp-new"><label for="pw-new">New password</label><input id="pw-new" type="password" autocomplete="new-password" maxlength="128" /><div class="meter" id="pw-meter"><i></i><i></i><i></i><i></i></div><div class="field-msg"><span class="msg"></span></div></div>
+      <ul id="pw-rules" class="pw-rules"></ul>
+      <div class="field" id="fp-new2"><label for="pw-new2">Confirm new password</label><input id="pw-new2" type="password" autocomplete="new-password" maxlength="128" /><div class="field-msg"><span class="msg"></span></div></div>
+      <p id="pwc-error" class="bad tiny hidden" role="alert"></p>
+      <button id="pwc-btn" class="btn wide" type="submit">Set password and continue</button>
+      <button id="pwc-cancel" class="btn ghost wide" type="button">Sign out</button>
+    </form>
   </section>
 
   <section id="app" class="screen hidden">
@@ -33,7 +54,7 @@
         <div><span>Built-in AI</span><span id="agent-model">-</span></div>
         <div id="lai-bar" class="lai-bar hidden"><i></i></div>
       </div>
-      <div class="me"><div id="me-avatar" class="avatar"></div><div><div id="me-name"></div><div id="me-role" class="tiny hud"></div><div id="me-session" class="tiny muted"></div></div><button id="logout" title="Switch user">⎋</button></div>
+      <div class="me"><div id="me-avatar" class="avatar"></div><div><div id="me-name"></div><div id="me-role" class="tiny hud"></div><div id="me-session" class="tiny muted"></div></div><button id="chpw" title="Change password">🔑</button><button id="logout" title="Sign out">⎋</button></div>
     </aside>
 
     <main>

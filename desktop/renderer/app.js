@@ -13,7 +13,8 @@ async function api(path, { method, body, form } = {}) {
   if (!r.ok) {
     let m = r.statusText, detail = null;
     try { const j = await r.json(); detail = j.detail; m = typeof j.detail === "string" ? j.detail : JSON.stringify(j.detail); } catch {}
-    if (r.status === 401 && S.user) await endSession(/expired/i.test(m));
+    if (r.status === 401 && S.user && !path.startsWith("/auth/")) await endSession(/expired|ended/i.test(m));
+    if (r.status === 403 && r.headers.get("x-nexus-password-change") === "required" && S.user) { showPasswordChange(true); }
     throw Object.assign(new Error(m), { status: r.status, detail });
   }
   return r.json();
@@ -45,12 +46,14 @@ async function boot() {
   $("#server").value = st.server || "http://localhost:8000";
   if (localStorage.getItem("nexus.expired")) {
     localStorage.removeItem("nexus.expired");
-    $("#login-note").textContent = "Your session expired. Please sign in again.";
+    $("#login-note").textContent = "Your session ended. Please sign in again.";
   }
   if (st.token && st.user) {
     S.server = st.server; S.token = st.token; S.user = st.user;
-    try { const me = await api("/me"); S.expiresAt = me.expires_at; return enter(); }
-    catch { S.user = null; S.token = ""; }
+    try {
+      const me = await api("/me"); S.expiresAt = me.expires_at;
+      return me.must_change_password ? showPasswordChange(true) : enter();
+    } catch { S.user = null; S.token = ""; }
   }
   connect();
 }
@@ -73,10 +76,13 @@ async function connect() {
       }
       return;
     }
-    const users = await api("/users");
-    $("#personas").innerHTML = users.map((u) => `<button class="persona" data-email="${esc(u.email)}">${avatar(u.name)}<div><div>${esc(u.name)}</div><div class="tiny muted">${esc(u.title)} · ${esc(u.role)}</div></div></button>`).join("");
-    $$(".persona").forEach((b) => (b.onclick = () => login(b.dataset.email)));
-  } catch (e) { $("#personas").innerHTML = `<p class="bad tiny">Cannot reach ${esc(S.server)}: ${esc(e.message)}</p>`; }
+    await api("/auth/policy");   // a Nexus API answers this without signing in
+    $("#personas").innerHTML = `<p class="ok tiny">Connected to ${esc(S.server)}</p>`;
+    $("#signin").classList.remove("hidden");
+    const st = await window.nexus.getSettings();
+    if (st.last_email && !$("#li-email").value) $("#li-email").value = st.last_email;
+    ($("#li-email").value ? $("#li-pass") : $("#li-email")).focus();
+  } catch (e) { $("#signin").classList.add("hidden"); $("#personas").innerHTML = `<p class="bad tiny">Cannot reach ${esc(S.server)}: ${esc(e.message)}</p>`; }
 }
 function socketReachable(server, ms = 4000) {
   return new Promise((resolve) => {
@@ -88,28 +94,127 @@ function socketReachable(server, ms = 4000) {
     ws.onerror = () => done(false);
   });
 }
-async function login(email) {
-  const r = await api("/auth/login", { body: { email } });
-  S.token = r.token; S.user = r.user; S.expiresAt = r.expires_at;
-  await window.nexus.setSettings({ server: S.server, token: S.token, user: S.user, expires_at: r.expires_at });
-  enter();
+const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+function fieldError(id, msg) {
+  $(id).classList.toggle("invalid", !!msg);
+  $(id).querySelector(".msg").textContent = msg || "";
 }
+async function saveSession(r) {
+  S.token = r.token; S.user = r.user; S.expiresAt = r.expires_at;
+  await window.nexus.setSettings({ server: S.server, token: S.token, user: S.user, expires_at: r.expires_at, last_email: r.user.email });
+}
+async function login(e) {
+  e.preventDefault();
+  const email = $("#li-email").value.trim(), password = $("#li-pass").value;
+  fieldError("#fl-email", !email ? "Enter your work email" : !EMAIL_RE.test(email) ? "Enter a valid email address, like name@company.com" : "");
+  fieldError("#fl-pass", password ? "" : "Enter your password");
+  $("#signin-error").classList.add("hidden");
+  if (!email || !EMAIL_RE.test(email) || !password) return;
+  const btn = $("#signin-btn"); btn.disabled = true; btn.textContent = "Signing in…";
+  try {
+    const r = await api("/auth/login", { body: { email, password } });
+    await saveSession(r);
+    $("#li-pass").value = "";
+    if (r.must_change_password) showPasswordChange(true); else enter();
+  } catch (err) {
+    $("#signin-error").textContent = err.status === 422 ? "Enter your email and password." : err.message;
+    $("#signin-error").classList.remove("hidden");
+    $("#li-pass").value = ""; $("#li-pass").focus();
+  } finally { btn.disabled = false; btn.textContent = "Sign in"; }
+}
+$("#signin").onsubmit = login;
+$$("[data-eye]").forEach((b) => (b.onclick = () => {
+  const ids = b.dataset.eye.split(","), show = $("#" + ids[0]).type === "password";
+  ids.forEach((id) => ($("#" + id).type = show ? "text" : "password"));
+}));
+
+// ------------------------------------------------------------------ password change
+// Same rules as server/app/auth.py (password_problems); the server checks again.
+function passwordChecks(pw) {
+  const low = pw.toLowerCase();
+  const parts = [(S.user?.email || "").split("@")[0], ...(S.user?.name || "").replace(/\./g, " ").split(/\s+/)].map((w) => w.toLowerCase()).filter((w) => w.length >= 3);
+  return [
+    ["10-128 characters", pw.length >= 10 && pw.length <= 128],
+    ["An uppercase letter (A-Z)", /[A-Z]/.test(pw)],
+    ["A lowercase letter (a-z)", /[a-z]/.test(pw)],
+    ["A number (0-9)", /[0-9]/.test(pw)],
+    ["A symbol such as ! @ # $ % - _", /[^A-Za-z0-9\s]/.test(pw)],
+    ["Not your email name or your name", !!pw && !parts.some((w) => low.includes(w))],
+  ];
+}
+function drawRules() {
+  const pw = $("#pw-new").value;
+  $("#pw-rules").innerHTML = passwordChecks(pw).map(([l, ok]) => `<li class="${ok ? "ok" : ""}">${ok ? "✓" : "✕"} ${esc(l)}</li>`).join("");
+  let lvl = 0;
+  if (pw.length >= 10) lvl++; if (pw.length >= 14) lvl++;
+  if (/[A-Z]/.test(pw) && /[a-z]/.test(pw)) lvl++; if (/[0-9]/.test(pw) && /[^A-Za-z0-9\s]/.test(pw)) lvl++;
+  $("#pw-meter").className = "meter" + (lvl ? " l" + lvl : "");
+}
+let pwForced = false;
+function showPasswordChange(forced) {
+  pwForced = forced;
+  $("#login").classList.add("hidden"); $("#app").classList.add("hidden"); $("#pwc").classList.remove("hidden");
+  $("#pwc-title").textContent = forced ? `Welcome, ${(S.user?.name || "").split(" ")[0]}` : "Change your password";
+  $("#pwc-sub").textContent = forced ? "CHOOSE YOUR OWN PASSWORD TO CONTINUE" : "THIS SIGNS YOU OUT ON OTHER DEVICES";
+  $("#pw-cur-label").textContent = forced ? "Temporary password (from your email)" : "Current password";
+  $("#pwc-btn").textContent = forced ? "Set password and continue" : "Change password";
+  $("#pwc-cancel").textContent = forced ? "Sign out" : "Cancel";
+  ["#pw-cur", "#pw-new", "#pw-new2"].forEach((i) => ($(i).value = ""));
+  ["#fp-cur", "#fp-new", "#fp-new2"].forEach((i) => fieldError(i, ""));
+  $("#pw-rules").classList.remove("tried"); $("#pwc-error").classList.add("hidden");
+  drawRules(); $("#pw-cur").focus();
+}
+$("#pw-new").oninput = () => { drawRules(); fieldError("#fp-new", ""); };
+$("#pw-new2").oninput = () => fieldError("#fp-new2", $("#pw-new2").value && $("#pw-new2").value !== $("#pw-new").value ? "The two passwords don't match" : "");
+$("#pw-cur").oninput = () => fieldError("#fp-cur", "");
+$("#chpw").onclick = () => showPasswordChange(false);
+$("#pwc-cancel").onclick = async () => {
+  if (pwForced) { await window.nexus.setSettings({ token: null, user: null, expires_at: null }); location.reload(); }
+  else { $("#pwc").classList.add("hidden"); $("#app").classList.remove("hidden"); }
+};
+$("#pwc-form").onsubmit = async (e) => {
+  e.preventDefault();
+  const cur = $("#pw-cur").value, pw = $("#pw-new").value, pw2 = $("#pw-new2").value;
+  $("#pw-rules").classList.add("tried"); $("#pwc-error").classList.add("hidden");
+  const rulesOk = passwordChecks(pw).every(([, ok]) => ok);
+  fieldError("#fp-cur", cur ? "" : pwForced ? "Enter the temporary password from your email" : "Enter your current password");
+  fieldError("#fp-new", rulesOk ? "" : "Meet every rule in the list below");
+  fieldError("#fp-new2", !pw2 ? "Type the new password again" : pw2 !== pw ? "The two passwords don't match" : "");
+  if (!cur || !rulesOk || !pw2 || pw2 !== pw) return;
+  const btn = $("#pwc-btn"), label = btn.textContent; btn.disabled = true; btn.textContent = "Saving…";
+  try {
+    const r = await api("/auth/change-password", { body: { current_password: cur, new_password: pw } });
+    await saveSession(r);
+    toast("Password changed", pwForced ? "Welcome to Nexus." : "Other devices were signed out.", "ok");
+    if (pwForced) { $("#pwc").classList.add("hidden"); enter(); }
+    else { $("#pwc").classList.add("hidden"); $("#app").classList.remove("hidden"); reopenSocket(); }
+  } catch (err) {
+    if (err.status === 400) fieldError("#fp-cur", err.message);
+    else if (err.status === 422 && Array.isArray(err.detail)) fieldError("#fp-new", err.detail.map((d) => d.msg).join(" · "));
+    else { $("#pwc-error").textContent = err.message; $("#pwc-error").classList.remove("hidden"); }
+  } finally { btn.disabled = false; btn.textContent = label; }
+};
 function enter() {
   $("#login").classList.add("hidden"); $("#app").classList.remove("hidden");
   $("#me-name").textContent = S.user.name; $("#me-role").textContent = S.user.role.toUpperCase();
   $("#me-avatar").outerHTML = avatar(S.user.name).replace('class="avatar"', 'id="me-avatar" class="avatar"');
   $("#f-dept").value = S.user.department || "";
   openSocket(); refreshAll(); aiStatus(); setInterval(aiStatus, 30000); loadRules();
-  // sign out exactly when the server-side session ends, even if the app is idle
-  const at = Date.parse(S.expiresAt || "");
-  if (!Number.isNaN(at)) {
-    $("#me-session").textContent = `session until ${new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
-    const ms = at - Date.now();
-    if (ms <= 0) endSession(true); else if (ms < 2 ** 31 - 1) setTimeout(() => endSession(true), ms);
-  }
+  scheduleExpiry();
 }
+// sign out exactly when the server-side session ends, even if the app is idle
+function scheduleExpiry() {
+  clearTimeout(S.expiryTimer);
+  const at = Date.parse(S.expiresAt || "");
+  if (Number.isNaN(at)) return;
+  $("#me-session").textContent = `session until ${new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
+  const ms = at - Date.now();
+  if (ms <= 0) endSession(true); else if (ms < 2 ** 31 - 1) S.expiryTimer = setTimeout(() => endSession(true), ms);
+}
+// after a password change: the live connection and the sign-out timer follow the new session
+function reopenSocket() { scheduleExpiry(); try { S.ws && S.ws.close(); } catch {} }
 $("#connect").onclick = connect;
-$("#logout").onclick = async () => { await window.nexus.setSettings({ token: null, user: null }); location.reload(); };
+$("#logout").onclick = async () => { await window.nexus.setSettings({ token: null, user: null, expires_at: null }); location.reload(); };
 
 async function aiStatus() {
   try {

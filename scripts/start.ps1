@@ -25,4 +25,5 @@ if (-not $NoDesktop) {
 }
 Start-Process "http://localhost:3000"
 Write-Host "Web portal: http://localhost:3000   API docs: http://localhost:8000/docs" -ForegroundColor Green
+Write-Host "Demo sign-in: nisha@nexus.demo (admin) or any demo person, password Adtech@2026 (unless NEXUS_DEMO_PASSWORD is set)" -ForegroundColor Yellow
 if ($Lan) { $ip = (Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.PrefixOrigin -ne "WellKnown" } | Select-Object -First 1).IPAddress; Write-Host "Desktop apps on other PCs: server URL http://${ip}:8000" }

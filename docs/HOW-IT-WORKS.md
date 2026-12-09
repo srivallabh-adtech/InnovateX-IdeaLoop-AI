@@ -59,17 +59,17 @@ company. The login screen therefore has a **Server** box:
 
 What happens on start (`desktop/renderer/app.js`, `boot()` and `connect()`):
 
-1. Read saved settings (server address, token, user) from `%APPDATA%\Nexus Desktop\settings.json`;
+1. Read saved settings (server address, token, user, last email) from `%APPDATA%\Nexus Desktop\settings.json`;
    on first start the address comes from the pre-filled default.
-2. If a token is saved, call `GET /api/me`. If it works, go straight in (no login screen).
-3. Otherwise call `GET /api/users` on the server address and show each person as a button.
-   If this fails you see *"Cannot reach http://localhost:8000"*, which means the server is not running
-   or the address is wrong.
-4. Clicking a person calls `POST /api/auth/login`; the returned token is saved for next time.
+2. If a token is saved, call `GET /api/me`. If it works, go straight in (no login screen); if the person
+   still has a temporary password, the "choose your password" screen opens instead.
+3. Otherwise check the server address (live socket and `GET /api/auth/policy`) and show the email and
+   password form. If this fails you see *"Cannot reach http://localhost:8000"*, which means the server
+   is not running or the address is wrong.
+4. **Sign in** calls `POST /api/auth/login`; the returned token is saved for next time. The password is
+   never saved.
 
-> **Demo login.** Login is by choosing a person (no password) because this is a demo build with 9
-> seeded users. For production, replace `/api/auth/login` with your company sign-in (SSO / LDAP);
-> everything else already uses the token.
+Accounts are created by an admin in the web portal (**Users & Access**); see section 7a.
 
 ---
 
@@ -172,18 +172,54 @@ Desktop app                          Server                                  Des
 | Milestones, impact numbers, agent notes on an approved idea | if author or ticket assignee | ✓ | ✓ |
 | Ask AI about the portfolio | – | ✓ | ✓ |
 
-**Sessions.** The token is `<user id>.<login time>.<signature>`; the signature (HMAC-SHA256 with
-`server/.secret`) covers both, so the login time cannot be changed. A session lasts **1 hour** by default,
+**Sessions.** The token is a JWT (HS256, signed with `server/.secret`) with the user id, role, issue and
+expiry times, issuer/audience and a `ver` number; the signature covers every claim, so none can be
+changed. `ver` must equal the user's `token_version`, which goes up when the password is changed or
+reset, the role or email changes or the account is disabled: that ends every older session at once.
+A session lasts **1 hour** by default,
 set with `start.ps1 -SessionHours N` or `install-server.cmd -SessionHours N` (environment variable
 `NEXUS_SESSION_HOURS`). After that every request gets **401 "Session expired"** and the live socket is
 closed (code 4401). The web portal and desktop app also sign out on their own at the exact expiry time,
-even when idle, and show "Your session expired. Please sign in again." A running coding agent stops
+even when idle, and show "Your session ended. Please sign in again." A running coding agent stops
 cleanly; its files stay in the workspace.
+
+### 7a. Accounts, passwords and user management (`server/app/auth.py`, `mailer.py`)
+
+* **Adding people.** Only an admin can (`POST /api/admin/users`: name, email, role, department, title).
+  Nexus makes a random 14-character temporary password (no look-alike characters), stores only its
+  bcrypt hash, and emails it (`mailer.py`). No SMTP server set: the email goes to `server/outbox/*.eml`
+  and the admin is shown the password once. SMTP error: the same, with the reason in plain words (for
+  example "use a Gmail App Password"). Settings come from environment variables or the git-ignored
+  `server/mail.env` (template: `server/mail.env.example`), read on every email. Admins check them
+  with **Send test email** (`POST /api/admin/email-test`, recorded in the audit log).
+* **First sign-in.** A user with a temporary password gets a token, but every endpoint except `/api/me`
+  and `/api/auth/change-password` answers **403** with header `X-Nexus-Password-Change: required`, and
+  the live socket sends nothing. Web and desktop then show the "choose your password" screen.
+* **Password rules** (`auth.password_problems`, mirrored in `web/lib/password.ts` and the desktop for live
+  ticks): 10–128 characters, upper and lower case, a number, a symbol, not the email name or name, and
+  different from the current one. Hash: bcrypt (12 rounds) of base64(SHA-256(password)), so long
+  passwords are not cut at bcrypt's 72 bytes.
+* **Wrong passwords.** The message never says whether the email exists, and an unknown email takes as
+  long as a wrong password. 5 wrong passwords lock the account for 15 minutes (**423**); the last two
+  attempts say how many are left. Admins can unlock or reset.
+* **Admin actions** (`/api/admin/...`): edit name, email, role, department, title; disable/enable; reset
+  password (new temporary password emailed, forced change, sessions ended, lock cleared); unlock. An
+  admin cannot remove their own admin role or disable themselves, and the last active admin cannot be
+  demoted or disabled.
+* **Audit log** (`audit_log` table, `GET /api/admin/audit`): sign-ins, failed and blocked sign-ins,
+  lockouts, password changes and resets, user creation and edits, with actor, time and IP. It is only
+  shown to admins and never sent over the live socket.
+* **Seeded people** (the 9 test accounts) are listed in `server/demo-users.json` with their shared password
+  (`Adtech@2026`; `NEXUS_DEMO_PASSWORD` overrides it). Nexus creates them only when the database is empty,
+  with no forced password change (`seed.load_demo_users`, `seed.ensure_credentials`). A mistake in the file
+  (bad JSON, unknown role, repeated email, no admin, weak password) stops the server with a message saying
+  what to fix. Editing the file does not change an existing database; use Users & Access for that. Only people added by an admin get a temporary
+  password. Existing databases are upgraded in place on start (`models._upgrade` adds the new columns).
 
 Every rule is checked by the server (`main.py` `permissions` / `require`, `services.py` `transition`): a
 forbidden call gets **403**, a missing or forged token **401**. `GET /api/ideas/{id}` returns the caller's
 rights as `can` (`edit`, `analyze`, `link`, `execute`, `twin`), and the web portal hides what is not allowed.
-Login is by picking a demo person (no SSO yet); the token is signed with `server/.secret`.
+Sign-in is email + password (section 7a; no SSO yet); the token is signed with `server/.secret`.
 
 Needs Revision, Parked and Rejected require a written reason, which is posted to the idea's discussion.
 **Approving** an idea creates a Kanban ticket `NX-1xx` assigned to the author, with priority from the AI score.
@@ -328,8 +364,8 @@ because AI steps can take longer than the default 30 s).
 
 ## 8. All server endpoints
 
-All are under `http://<server>:8000`: 38 HTTP endpoints plus the socket. Everything except health,
-AI status, users and login needs `Authorization: Bearer <token>`; the socket takes the same token as
+All are under `http://<server>:8000`: 51 HTTP endpoints plus the socket. Everything except health,
+AI status, rules, password policy and login needs `Authorization: Bearer <token>`; the socket takes the same token as
 `/ws?token=<token>`.
 
 **System and login**
@@ -338,9 +374,23 @@ AI status, users and login needs `Authorization: Bearer <token>`; the socket tak
 |---|---|---|
 | GET | `/api/health` | is the server up |
 | GET | `/api/ai/status` | which models are loaded, download progress, ready or not |
-| GET | `/api/users` | people to show on the login screen |
-| POST | `/api/auth/login` | log in as a person, returns a token |
-| GET | `/api/me` | the logged-in user |
+| POST | `/api/auth/login` | email + password, returns a JWT, its expiry and `must_change_password` |
+| POST | `/api/auth/change-password` | current + new password; returns a new token, ends other sessions |
+| GET | `/api/auth/policy` | password rules, lockout and session length |
+| GET | `/api/me` | the signed-in user and session expiry (works before the first password change) |
+| GET | `/api/users` | active people, for assignee pickers |
+
+**User administration (admin only)**
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET / POST | `/api/admin/users` | list everyone with status / add a person (temporary password emailed) |
+| PATCH | `/api/admin/users/{id}` | name, email, role, department, title, active |
+| POST | `/api/admin/users/{id}/reset-password` | new temporary password, forced change, sessions ended |
+| POST | `/api/admin/users/{id}/unlock` | clear a lockout |
+| GET | `/api/admin/audit` | security audit log |
+| GET | `/api/admin/email-status` | is an email server set up (host, sender; never the password) |
+| POST | `/api/admin/email-test` | send a test email to check the settings |
 | WS | `/ws` | live updates (AI progress, status changes, comments, tickets) |
 
 **Ideas**

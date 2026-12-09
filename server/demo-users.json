@@ -1,0 +1,15 @@
+{
+  "_about": "Test users created when Nexus starts with an empty database (server/app/seed.py). They all sign in with this password and are not asked to change it. Editing this file changes nothing in an existing database: manage those accounts in the web portal under Users & Access. NEXUS_DEMO_PASSWORD, if set, overrides the password below. People added by an admin get their own temporary password by email instead.",
+  "password": "Adtech@2026",
+  "users": [
+    { "id": 1, "name": "Aarav Mehta",     "email": "aarav@nexus.demo",  "role": "employee", "department": "QA",                "title": "QA Engineer" },
+    { "id": 2, "name": "Priya Nair",      "email": "priya@nexus.demo",  "role": "employee", "department": "Dev",               "title": "Software Engineer" },
+    { "id": 3, "name": "Kabir Rao",       "email": "kabir@nexus.demo",  "role": "employee", "department": "DevOps",            "title": "DevOps Engineer" },
+    { "id": 4, "name": "Meera Iyer",      "email": "meera@nexus.demo",  "role": "employee", "department": "DBA",               "title": "Database Administrator" },
+    { "id": 5, "name": "Rohan Das",       "email": "rohan@nexus.demo",  "role": "employee", "department": "PMO",               "title": "Project Manager" },
+    { "id": 6, "name": "Sana Khan",       "email": "sana@nexus.demo",   "role": "employee", "department": "Admin",             "title": "Facilities Lead" },
+    { "id": 7, "name": "Dr. Ananya Bose", "email": "ananya@nexus.demo", "role": "reviewer", "department": "Innovation Office", "title": "Innovation Reviewer" },
+    { "id": 8, "name": "Vikram Sethi",    "email": "vikram@nexus.demo", "role": "reviewer", "department": "Engineering",       "title": "Principal Architect" },
+    { "id": 9, "name": "Nisha Kapoor",    "email": "nisha@nexus.demo",  "role": "admin",    "department": "Leadership",        "title": "Head of Innovation (Admin)" }
+  ]
+}

@@ -88,3 +88,13 @@ table{width:100%;border-collapse:collapse;font-size:12.5px}td,th{border-bottom:1
 .field.invalid .msg{color:var(--bad)}
 .actions{margin-top:16px;padding-top:14px;border-top:1px solid var(--line)}
 textarea{resize:vertical;min-height:110px}
+
+/* sign-in and password screens */
+#pwc{display:grid;place-items:center}
+.btn.wide{width:100%;margin-top:12px}.center{text-align:center}
+.pw-row{display:flex;gap:6px;align-items:center}.pw-row input{flex:1}.btn.eye{flex:none;margin-top:4px;padding:7px 10px}
+.meter{display:flex;gap:4px;margin-top:6px}.meter i{flex:1;height:4px;border-radius:4px;background:var(--line2)}
+.meter.l1 i:nth-child(-n+1),.meter.l2 i:nth-child(-n+2){background:var(--warn)}.meter.l3 i:nth-child(-n+3){background:var(--hud)}.meter.l4 i{background:var(--ok)}
+.pw-rules{list-style:none;margin:10px 0 0;padding:10px;border:1px solid var(--line);border-radius:10px;display:grid;grid-template-columns:1fr 1fr;gap:4px;font-size:11.5px;color:var(--mut)}
+.pw-rules li.ok{color:var(--ok)}.pw-rules.tried li:not(.ok){color:var(--bad)}
+#chpw{all:unset;cursor:pointer;color:var(--mut);font-size:15px}#chpw:hover{color:var(--hud)}

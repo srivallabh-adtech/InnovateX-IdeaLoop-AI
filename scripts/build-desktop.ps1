@@ -17,4 +17,4 @@ npm run dist
 if ($LASTEXITCODE) { throw "desktop build failed" }
 $zip = Get-ChildItem dist\*.zip | Sort-Object LastWriteTime -Descending | Select-Object -First 1
 Write-Host "`nDone: $($zip.FullName) ($([math]::Round($zip.Length / 1GB, 2)) GB)" -ForegroundColor Green
-Write-Host "Give this zip to employees: unzip, run 'Nexus Desktop.exe', pick their name. Server preset: $Server"
+Write-Host "Give this zip to employees: unzip, run 'Nexus Desktop.exe', sign in with the email and password from their welcome email. Server preset: $Server"

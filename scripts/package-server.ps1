@@ -49,6 +49,11 @@ New-Item -ItemType Directory -Force "$out\server\runtime\llama", "$out\server\ru
 Copy-Item -Recurse server\app "$out\server\app"
 Get-ChildItem "$out\server\app" -Recurse -Directory -Filter __pycache__ | Remove-Item -Recurse -Force
 Copy-Item server\requirements.txt "$out\server"
+Copy-Item server\demo-users.json "$out\server"   # test users created on first start
+Copy-Item server\mail.env.example "$out\server"
+# email settings (server/mail.env): copied when present, so welcome and reset emails work on the server
+if (Test-Path server\mail.env) { Copy-Item server\mail.env "$out\server"; Write-Host "  email settings included (server\mail.env)" }
+else { Write-Host "  no server\mail.env: the server will show temporary passwords instead of emailing them" -ForegroundColor Yellow }
 Copy-Item server\runtime\manifest.json "$out\server\runtime"
 $keep = "llama-server.exe", "llama-server-impl.dll", "llama-common.dll", "llama.dll", "mtmd.dll", "libomp.dll"
 Get-ChildItem server\runtime\llama -File | Where-Object { $keep -contains $_.Name -or $_.Name -like "ggml*.dll" -or $_.Name -like "LICENSE*" } |

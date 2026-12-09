@@ -43,10 +43,34 @@ powershell -ExecutionPolicy Bypass -File .\scripts\start.ps1   # each time: API 
 
 * `start.ps1 -NoDesktop` starts only the server side; `-Lan` lets other PCs connect.
 * Web portal: http://localhost:3000. API docs: http://localhost:8000/docs.
-* Login is by choosing one of 9 demo people (6 employees, 2 reviewers, 1 admin). There are no passwords.
+* Sign-in is by email and password. The 9 demo people (6 employees, 2 reviewers, 1 admin) sign in with the password **`Adtech@2026`**, for example admin `nisha@nexus.demo`. They are not asked to change it. The test users and their password are listed in [`server/demo-users.json`](server/demo-users.json), which Nexus reads when it creates a new database; set `NEXUS_DEMO_PASSWORD` to override the password; anyone who reads this README knows the default, so change it for a real rollout.
+* Admins add people in the web portal under **Users & Access**: name, email, role (Employee, Reviewer or Admin). Nexus emails them a random temporary password; see [Accounts and sign-in](#accounts-and-sign-in).
 * A sign-in lasts 1 hour, then web and desktop ask to sign in again. Change it with `start.ps1 -SessionHours 8`.
-* The login-token key is created on first start in `server/.secret`.
+* The key that signs session tokens (JWT) is created on first start in `server/.secret`.
 * `-ExecutionPolicy Bypass` is needed on PCs that only allow signed scripts.
+
+## Accounts and sign-in
+
+* **No self sign-up.** An admin adds each person (web portal, **Users & Access → Add user**) with a role: **Employee** (submits and builds ideas), **Reviewer** (review queue) or **Admin** (final approval and user management).
+* **Temporary password by email.** For each person an admin adds, Nexus makes a random 14-character password and emails it with the portal address. At the first sign-in the person must choose their own password before anything else works. (The 9 seeded demo people use the shared demo password instead.)
+* **Password rules:** 10–128 characters with an uppercase letter, a lowercase letter, a number and a symbol, and not containing their name or email name. Stored as bcrypt hashes; never stored or logged in plain text.
+* **Lockout:** 5 wrong passwords lock the account for 15 minutes. An admin can unlock it or reset the password (a new temporary password is emailed, and every session of that person ends).
+* **Sessions** are signed JWTs (HS256). Changing or resetting a password, changing a role or disabling an account ends that person's sessions at once.
+* **Audit log:** sign-ins, failures, lockouts, new users, edits and resets are recorded with time and IP (Users & Access → Audit log).
+* **Email server.** Without one, emails are saved as `.eml` files in `server/outbox/` and the admin sees the temporary password once, to hand over in person. To send real email, copy [`server/mail.env.example`](server/mail.env.example) to `server/mail.env` and fill it in. That file is git-ignored, so the password stays on the server; changes work without a restart. Then use **Users & Access → Send test email**. Environment variables with the same names override the file.
+  * **Gmail (free):** turn on 2-Step Verification for the Google account, create an App Password at https://myaccount.google.com/apppasswords, and put those 16 letters after `NEXUS_SMTP_PASSWORD=`. Your normal Gmail password does not work. Gmail allows about 500 emails a day.
+  * **Open source, for testing:** [Mailpit](https://github.com/axllent/mailpit) (MIT) catches every email and shows it in a browser at http://localhost:8025; nothing reaches real inboxes. Delivering to real inboxes from your own open-source mail server (Postfix and so on) needs your own domain with DNS records (SPF, DKIM), or the emails land in spam.
+
+The settings:
+
+| Variable | Example | |
+|---|---|---|
+| `NEXUS_SMTP_HOST` | `smtp.office365.com` | turns email on |
+| `NEXUS_SMTP_PORT` | `587` | 587 for STARTTLS (default), 465 for SSL |
+| `NEXUS_SMTP_SECURITY` | `starttls` | `starttls`, `ssl` or `none` |
+| `NEXUS_SMTP_USER` / `NEXUS_SMTP_PASSWORD` | | sign-in for the mail server, if it needs one |
+| `NEXUS_SMTP_FROM` | `Nexus <nexus@company.com>` | sender |
+| `NEXUS_APP_URL` | `http://nexus-server:3000` | portal link put in the email |
 
 ## Deploy (server hosted, desktop app handed out)
 
@@ -98,7 +122,7 @@ The workflow tests use a test-only AI stand-in (`server/tests/fake_ai.py`) and r
 
 ## Known limits
 
-* **Security:** HTTP only (no HTTPS), and login has no password. Add HTTPS and company sign-in (SSO) before wider use.
+* **Security:** HTTP only (no HTTPS): put Nexus behind an HTTPS reverse proxy before wider use. Sign-in is Nexus's own email + password; there is no company SSO (Entra ID / LDAP) or two-factor sign-in yet, and no self-service "forgot password" (an admin resets it).
 * **Platform:** the scripts are Windows-only; there is no Linux or Docker setup.
 * **Speed on CPU** (i7-1355U): speech-to-text ≈3 s for 12 s of audio, duplicate search under 1 s, a full evaluation 60–90 s (the 4B model writes ≈11 tokens/s). AI jobs run one at a time. An NVIDIA GPU with llama.cpp's CUDA build is roughly 10× faster.
 * **Coding agent:** builds small MVPs in a chosen folder, not changes to large codebases. With a 3B model it sometimes stops without finishing; the files stay and it can be restarted.

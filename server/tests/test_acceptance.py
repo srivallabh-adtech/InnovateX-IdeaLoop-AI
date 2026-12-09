@@ -9,6 +9,8 @@ import time
 
 os.environ["NEXUS_DB"] = os.path.join(tempfile.mkdtemp(), "test.db")
 os.environ["NEXUS_RUNTIME"] = "off"   # no model downloads in the workflow tests
+os.environ.pop("NEXUS_DEMO_PASSWORD", None)
+PW = "Adtech@2026"   # the default password of the seeded people (no forced change)
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 sys.path.insert(0, os.path.dirname(__file__))
 import fake_ai  # noqa: E402
@@ -19,6 +21,12 @@ import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 from app.main import app  # noqa: E402
+from app import mailer  # noqa: E402
+
+mailer.OUTBOX = __import__("pathlib").Path(tempfile.mkdtemp())   # test emails never land in server/outbox
+mailer.MAIL_ENV = mailer.OUTBOX / "mail.env"   # never the real server/mail.env: tests send no real email
+for _k in [k for k in os.environ if k.startswith("NEXUS_SMTP_")]:
+    del os.environ[_k]
 
 
 @pytest.fixture(scope="module")
@@ -32,8 +40,12 @@ def c():
         yield client
 
 
+def sign_in(c, email, password=None):
+    return c.post("/api/auth/login", json={"email": email, "password": password or PW})
+
+
 def login(c, email):
-    return {"Authorization": "Bearer " + c.post("/api/auth/login", json={"email": email}).json()["token"]}
+    return {"Authorization": "Bearer " + sign_in(c, email).json()["token"]}
 
 
 def test_m1_evaluate_idea_004(c):
@@ -242,18 +254,26 @@ def test_permissions_by_role(c):
 def test_session_expires(c, monkeypatch):
     """A token carries its login time; after the session length every request and the socket refuse it."""
     from app import main
-    r = c.post("/api/auth/login", json={"email": "nisha@nexus.demo"}).json()
+    r = sign_in(c, "nisha@nexus.demo").json()
     assert r["expires_at"] and r["session_hours"] > 0
     h = {"Authorization": f"Bearer {r['token']}"}
     assert c.get("/api/me", headers=h).json()["expires_at"] == r["expires_at"]
-    uid, iat, _ = r["token"].split(".")
-    later = int(iat) + main.SESSION_SECONDS + 1
-    monkeypatch.setattr(main.time, "time", lambda: later)
+    import jwt as pyjwt
+    from app import auth
+    claims = pyjwt.decode(r["token"], options={"verify_signature": False})
+    assert claims["exp"] - claims["iat"] == main.SESSION_SECONDS and claims["aud"] == "nexus-app"
+    later = claims["exp"] + 1
+    monkeypatch.setattr(auth.time, "time", lambda: later)
     res = c.get("/api/me", headers=h)
     assert res.status_code == 401 and "expired" in res.json()["detail"].lower()
-    # a forged login time does not help: the signature covers it
-    forged = f"{uid}.{later}.{r['token'].split('.')[2]}"
+    # a forged expiry does not help: the signature covers every claim
+    forged = pyjwt.encode({**claims, "exp": later + 3600}, "not-the-server-key-but-long-enough-for-hs256", algorithm="HS256")
     assert c.get("/api/me", headers={"Authorization": f"Bearer {forged}"}).status_code == 401
+    head, body, sig = r["token"].split(".")
+    import base64, json as _json
+    tampered = dict(claims, exp=later + 3600)
+    body2 = base64.urlsafe_b64encode(_json.dumps(tampered).encode()).decode().rstrip("=")
+    assert c.get("/api/me", headers={"Authorization": f"Bearer {head}.{body2}.{sig}"}).status_code == 401
     # the live socket closes an expired session with code 4401
     from starlette.websockets import WebSocketDisconnect
     with c.websocket_connect(f"/ws?token={r['token']}") as ws:
@@ -298,7 +318,7 @@ def test_import_falls_back_when_ai_budget_is_spent(c, monkeypatch):
     monkeypatch.setattr(main, "IMPORT_AI_SECONDS", -1)   # no AI time left: embedding match only
     called = []
     monkeypatch.setattr(main.ai, "classify_relations", lambda *a, **k: called.append(1) or ([], None))
-    h = c.post("/api/auth/login", json={"email": "aarav@nexus.demo"}).json()["token"]
+    h = sign_in(c, "aarav@nexus.demo").json()["token"]
     import io
     from openpyxl import load_workbook
     from app import intake
@@ -312,10 +332,151 @@ def test_import_falls_back_when_ai_budget_is_spent(c, monkeypatch):
 
 
 def test_template_download_for_web_and_desktop(c):
-    tok = c.post("/api/auth/login", json={"email": "aarav@nexus.demo"}).json()["token"]
+    tok = sign_in(c, "aarav@nexus.demo").json()["token"]
     desktop = c.get("/api/import/template", headers={"Authorization": f"Bearer {tok}"})
     web = c.post("/api/import/template", data={"token": tok})
     assert desktop.status_code == web.status_code == 200
     assert "attachment" in web.headers["content-disposition"] and web.content[:2] == b"PK"
     assert c.post("/api/import/template", data={"token": "1.1.bad"}).status_code == 401
     assert c.post("/api/import/template").status_code == 401
+
+
+# ----------------------------------------------------------------- accounts: JWT, passwords, user admin
+def _new_user(c, admin, email, role="employee"):
+    r = c.post("/api/admin/users", headers=admin, json={"name": "Test Person", "email": email, "role": role,
+                                                         "department": "QA", "title": "Tester"})
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def test_sign_in_needs_the_right_password(c):
+    assert sign_in(c, "aarav@nexus.demo", "wrong-password").status_code == 401
+    assert sign_in(c, "nobody@nexus.demo", "whatever").json()["detail"] == "Email or password is incorrect."
+    assert sign_in(c, "aarav@nexus.demo", "wrong-password").json()["detail"].startswith("Email or password is incorrect")
+    r = sign_in(c, "AARAV@nexus.demo")   # email is not case-sensitive
+    assert r.status_code == 200 and r.json()["token_type"] == "Bearer" and r.json()["must_change_password"] is False
+    assert c.get("/api/users").status_code == 401   # the people list is no longer public
+
+
+def test_admin_adds_user_who_must_change_temporary_password(c):
+    nisha = login(c, "nisha@nexus.demo")
+    out = _new_user(c, nisha, "new.hire@nexus.demo", "reviewer")
+    assert out["user"]["role"] == "reviewer" and out["user"]["must_change_password"] is True
+    assert out["delivery"] == "outbox" and len(out["temporary_password"]) >= 10   # no SMTP in tests: shown to the admin once
+    temp = out["temporary_password"]
+    r = sign_in(c, "new.hire@nexus.demo", temp)
+    assert r.status_code == 200 and r.json()["must_change_password"] is True
+    h = {"Authorization": f"Bearer {r.json()['token']}"}
+    # until a new password is set, only /me and change-password work
+    blocked = c.get("/api/ideas", headers=h)
+    assert blocked.status_code == 403 and blocked.headers.get("x-nexus-password-change") == "required"
+    assert c.get("/api/me", headers=h).json()["must_change_password"] is True
+    # the policy is enforced with readable reasons
+    weak = c.post("/api/auth/change-password", headers=h, json={"current_password": temp, "new_password": "short"})
+    assert weak.status_code == 422 and any("characters" in d["msg"] for d in weak.json()["detail"])
+    assert c.post("/api/auth/change-password", headers=h, json={"current_password": "nope", "new_password": "Str0ng-Passw0rd!"}).status_code == 400
+    ok = c.post("/api/auth/change-password", headers=h, json={"current_password": temp, "new_password": "Str0ng-Passw0rd!"})
+    assert ok.status_code == 200 and ok.json()["must_change_password"] is False
+    assert c.get("/api/ideas", headers=h).status_code == 401          # the old token was ended
+    h2 = {"Authorization": f"Bearer {ok.json()['token']}"}
+    assert c.get("/api/ideas", headers=h2).status_code == 200
+    assert sign_in(c, "new.hire@nexus.demo", temp).status_code == 401   # temporary password no longer works
+    assert sign_in(c, "new.hire@nexus.demo", "Str0ng-Passw0rd!").status_code == 200
+    # duplicate email, bad role, non-admin caller
+    assert c.post("/api/admin/users", headers=nisha, json={"name": "Dup", "email": "NEW.HIRE@nexus.demo", "role": "employee"}).status_code == 409
+    assert c.post("/api/admin/users", headers=nisha, json={"name": "Bad", "email": "bad@nexus.demo", "role": "superuser"}).status_code == 422
+    assert c.post("/api/admin/users", headers=login(c, "vikram@nexus.demo"), json={"name": "X", "email": "x@nexus.demo", "role": "employee"}).status_code == 403
+    assert any(a["action"] == "password_changed" and a["target"] == "new.hire@nexus.demo" for a in c.get("/api/admin/audit", headers=nisha).json())
+
+
+def test_lockout_reset_role_change_and_deactivation(c):
+    nisha = login(c, "nisha@nexus.demo")
+    uid = _new_user(c, nisha, "lock.me@nexus.demo")["user"]["id"]
+    for _ in range(4):
+        assert sign_in(c, "lock.me@nexus.demo", "wrong").status_code == 401
+    assert sign_in(c, "lock.me@nexus.demo", "wrong").status_code == 423      # 5th wrong password locks
+    reset = c.post(f"/api/admin/users/{uid}/reset-password", headers=nisha).json()
+    assert reset["user"]["locked"] is False and reset["user"]["must_change_password"] is True
+    tmp = reset["temporary_password"]
+    tok = sign_in(c, "lock.me@nexus.demo", tmp).json()["token"]
+    done = c.post("/api/auth/change-password", headers={"Authorization": f"Bearer {tok}"},
+                  json={"current_password": tmp, "new_password": "An0ther-Good-One"}).json()
+    h = {"Authorization": f"Bearer {done['token']}"}
+    assert c.get("/api/me", headers=h).json()["role"] == "employee"
+    # a role change ends their sessions; the new role applies at the next sign-in
+    assert c.patch(f"/api/admin/users/{uid}", headers=nisha, json={"role": "reviewer"}).json()["role"] == "reviewer"
+    assert c.get("/api/me", headers=h).status_code == 401
+    assert sign_in(c, "lock.me@nexus.demo", "An0ther-Good-One").json()["user"]["role"] == "reviewer"
+    # deactivated accounts cannot sign in
+    c.patch(f"/api/admin/users/{uid}", headers=nisha, json={"active": False})
+    assert sign_in(c, "lock.me@nexus.demo", "An0ther-Good-One").status_code == 403
+    assert all(u["email"] != "lock.me@nexus.demo" for u in c.get("/api/users", headers=nisha).json())
+    c.patch(f"/api/admin/users/{uid}", headers=nisha, json={"active": True})
+    assert sign_in(c, "lock.me@nexus.demo", "An0ther-Good-One").status_code == 200
+
+
+def test_admin_cannot_lock_everyone_out(c):
+    nisha = login(c, "nisha@nexus.demo")
+    me = c.get("/api/me", headers=nisha).json()
+    assert c.patch(f"/api/admin/users/{me['id']}", headers=nisha, json={"role": "employee"}).status_code == 400
+    assert c.patch(f"/api/admin/users/{me['id']}", headers=nisha, json={"active": False}).status_code == 400
+
+
+def test_password_rules_and_temporary_passwords():
+    from app import auth
+    assert auth.password_problems("Str0ng-Passw0rd!") == []
+    assert "Add a symbol such as ! @ # $ % - _" in auth.password_problems("Str0ngPassw0rd")
+    assert any("email name" in p for p in auth.password_problems("Aarav-2026-xyz!", "aarav@nexus.demo"))
+    for _ in range(50):
+        assert auth.password_problems(auth.temporary_password()) == []
+    h = auth.hash_password("Str0ng-Passw0rd!" * 10)      # long passwords are not cut at 72 bytes
+    assert auth.verify_password("Str0ng-Passw0rd!" * 10, h) and not auth.verify_password("Str0ng-Passw0rd!" * 9, h)
+
+
+def test_demo_users_file(tmp_path):
+    from app import seed
+    users, pw = seed.load_demo_users()
+    assert pw == PW and len(users) == 9 and sum(u[3] == "admin" for u in users) == 1
+    bad = tmp_path / "users.json"
+    for content, words in [("{not json", "not valid JSON"),
+                           ('{"users": [{"id": 1, "name": "A", "email": "a@x.io", "role": "boss"}]}', "role 'boss'"),
+                           ('{"users": [{"id": 1, "name": "A", "email": "a@x.io", "role": "employee"}]}', "at least one user with role admin"),
+                           ('{"users": [{"id": 1, "name": "A", "email": "a@x.io", "role": "admin"}, {"id": 2, "name": "B", "email": "A@x.io", "role": "employee"}]}', "repeats")]:
+        bad.write_text(content, encoding="utf-8")
+        with pytest.raises(SystemExit, match=words):
+            seed.load_demo_users(bad)
+
+
+def test_email_settings_file_and_test_email(c, monkeypatch):
+    nisha = login(c, "nisha@nexus.demo")
+    st = c.get("/api/admin/email-status", headers=nisha).json()
+    assert st["smtp_configured"] is False and "password" not in {k for k in st if k != "password_set" and k != "waiting_for_password"}
+    r = c.post("/api/admin/email-test", headers=nisha, json={}).json()
+    assert r["delivery"] == "outbox" and r["to"] == "nisha@nexus.demo"
+    assert c.post("/api/admin/email-test", headers=nisha, json={"to": "not-an-email"}).status_code == 422
+    assert c.post("/api/admin/email-test", headers=login(c, "aarav@nexus.demo"), json={}).status_code == 403
+    # a settings file with a host but no password yet: still "not set up", so adding users keeps working
+    mailer.MAIL_ENV.write_text('# comment\nNEXUS_SMTP_HOST=smtp.gmail.com\nNEXUS_SMTP_USER=me@gmail.com\nNEXUS_SMTP_FROM="Nexus <me@gmail.com>"\n', encoding="utf-8")
+    try:
+        st = c.get("/api/admin/email-status", headers=nisha).json()
+        assert st["smtp_configured"] is False and st["waiting_for_password"] is True and st["host"] == "smtp.gmail.com"
+        assert mailer.setting("NEXUS_SMTP_FROM") == "Nexus <me@gmail.com>"
+        # with a password, sending goes to SMTP; a refused login is explained and the account is still created
+        mailer.MAIL_ENV.write_text(mailer.MAIL_ENV.read_text() + "NEXUS_SMTP_PASSWORD=abcd efgh ijkl mnop\n", encoding="utf-8")
+        seen = {}
+
+        class FakeSMTP:
+            def __init__(self, host, port, timeout=0): seen["at"] = (host, port)
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def starttls(self, context=None): seen["tls"] = True
+            def login(self, u, p):
+                seen["login"] = (u, p)
+                raise mailer.smtplib.SMTPAuthenticationError(535, b"Username and Password not accepted")
+            def send_message(self, m): seen["sent"] = True
+        monkeypatch.setattr(mailer.smtplib, "SMTP", FakeSMTP)
+        out = c.post("/api/admin/users", headers=nisha, json={"name": "Mail Test", "email": "mail.test@nexus.demo", "role": "employee"}).json()
+        assert seen["at"] == ("smtp.gmail.com", 587) and seen["tls"] and seen["login"] == ("me@gmail.com", "abcdefghijklmnop")
+        assert out["delivery"] == "failed" and "App Password" in out["note"] and out["temporary_password"]
+    finally:
+        mailer.MAIL_ENV.unlink()

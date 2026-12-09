@@ -40,6 +40,29 @@ class User(Base):
     role: Mapped[str] = mapped_column(String(20))  # employee | reviewer | admin
     department: Mapped[str] = mapped_column(String(40), default="")
     title: Mapped[str] = mapped_column(String(80), default="")
+    # sign-in (see auth.py); added to older databases by _upgrade() below
+    password_hash: Mapped[str | None] = mapped_column(String(200), default=None)
+    must_change_password: Mapped[bool] = mapped_column(Boolean, default=True)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    token_version: Mapped[int] = mapped_column(Integer, default=0)
+    failed_logins: Mapped[int] = mapped_column(Integer, default=0)
+    locked_until: Mapped[datetime | None] = mapped_column(default=None)
+    last_login_at: Mapped[datetime | None] = mapped_column(default=None)
+    password_changed_at: Mapped[datetime | None] = mapped_column(default=None)
+    created_at: Mapped[datetime | None] = mapped_column(default=now)
+
+
+class AuditLog(Base):
+    """Security events (sign-ins, user changes, password resets). Admin-only; never broadcast."""
+    __tablename__ = "audit_log"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    at: Mapped[datetime] = mapped_column(default=now)
+    actor_id: Mapped[int | None] = mapped_column(Integer, default=None)
+    actor: Mapped[str] = mapped_column(String(120), default="system")
+    action: Mapped[str] = mapped_column(String(40))
+    target: Mapped[str] = mapped_column(String(160), default="")
+    detail: Mapped[str] = mapped_column(Text, default="")
+    ip: Mapped[str] = mapped_column(String(64), default="")
 
 
 class Idea(Base):
@@ -206,3 +229,27 @@ class Activity(Base):
 
 def init_db():
     Base.metadata.create_all(engine)
+    _upgrade()
+
+
+# columns added after the first release: (table, column, SQL type and default)
+_NEW_COLUMNS = [
+    ("users", "password_hash", "VARCHAR(200)"),
+    ("users", "must_change_password", "BOOLEAN NOT NULL DEFAULT 1"),
+    ("users", "active", "BOOLEAN NOT NULL DEFAULT 1"),
+    ("users", "token_version", "INTEGER NOT NULL DEFAULT 0"),
+    ("users", "failed_logins", "INTEGER NOT NULL DEFAULT 0"),
+    ("users", "locked_until", "DATETIME"),
+    ("users", "last_login_at", "DATETIME"),
+    ("users", "password_changed_at", "DATETIME"),
+    ("users", "created_at", "DATETIME"),
+]
+
+
+def _upgrade():
+    """Add missing columns to an existing database in place (SQLite ADD COLUMN; data is kept)."""
+    with engine.begin() as conn:
+        for table, col, ddl in _NEW_COLUMNS:
+            have = {r[1] for r in conn.exec_driver_sql(f"PRAGMA table_info({table})")}
+            if col not in have:
+                conn.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")

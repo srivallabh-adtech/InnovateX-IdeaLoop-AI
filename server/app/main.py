@@ -2,8 +2,6 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
-import hmac
 import io
 import json
 import os
@@ -15,29 +13,20 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
-from fastapi import (Depends, FastAPI, File, Form, Header, HTTPException, Query, UploadFile,
+from fastapi import (Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile,
                      WebSocket, WebSocketDisconnect)
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
-from . import ai, intake, runtime, services as sv
+from . import ai, auth, intake, mailer, runtime, services as sv
 from .hub import hub
-from .models import (Comment, Idea, ImpactMetric, Job, Milestone, Relationship, Revision,
+from .models import (AuditLog, Comment, Idea, ImpactMetric, Job, Milestone, Relationship, Revision,
                      SessionLocal, Ticket, User, init_db)
-from .seed import seed_if_empty
+from .seed import ensure_credentials, seed_if_empty
 
-def _load_secret() -> bytes:
-    """Random signing key for login tokens, created on first start and kept in server/.secret."""
-    import secrets
-    f = Path(__file__).resolve().parents[1] / ".secret"
-    if not f.exists():
-        f.write_text(secrets.token_hex(32), encoding="utf-8")
-    return f.read_text(encoding="utf-8").strip().encode()
-
-
-SECRET = _load_secret()
+SECRET = auth.SECRET
 
 
 @asynccontextmanager
@@ -45,6 +34,7 @@ async def lifespan(_app):
     init_db()
     runtime.start_background()   # built-in llama.cpp: downloads models on first run, then starts them
     fresh = seed_if_empty()
+    ensure_credentials()   # seeded people without a password get the demo password (Adtech@2026 by default)
     hub.loop = asyncio.get_running_loop()
     sv.start_worker()
     threading.Thread(target=_warm_whisper, daemon=True, name="nexus-whisper").start()
@@ -67,51 +57,17 @@ async def ai_unavailable(_req, exc: ai.AIUnavailable):
     return JSONResponse(status_code=503, content={"detail": str(exc)})
 
 
-# ----------------------------------------------------------------- auth (demo personas, signed token)
-# Token = "<user id>.<login time, unix seconds>.<signature>", signature = HMAC-SHA256(.secret, "<id>.<time>").
-# A session lasts NEXUS_SESSION_HOURS (default 1) from login; then every request gets 401 "Session expired".
+# ----------------------------------------------------------------- auth (JWT, see auth.py)
+# Sign-in is email + password. A session token is a JWT that lasts NEXUS_SESSION_HOURS (default 1);
+# after that every request gets 401 "Session expired". Changing or resetting a password, a role change
+# or deactivation bumps user.token_version, which ends every older session of that user at once.
+# While a user still has a temporary password, only /api/me and /api/auth/change-password work.
 def _session_hours() -> float:
-    try:
-        h = float(os.environ.get("NEXUS_SESSION_HOURS", "1"))
-        return h if h > 0 else 1.0
-    except ValueError:
-        return 1.0
+    return auth.session_hours()
 
 
-SESSION_SECONDS = int(_session_hours() * 3600)
-
-
-def _sign(uid: int, iat: int) -> str:
-    return hmac.new(SECRET, f"{uid}.{iat}".encode(), hashlib.sha256).hexdigest()[:32]
-
-
-def make_token(uid: int, iat: int | None = None) -> str:
-    iat = int(time.time()) if iat is None else iat
-    return f"{uid}.{iat}.{_sign(uid, iat)}"
-
-
-def token_info(tok: str | None) -> tuple[int | None, str]:
-    """(user id, "") when valid, else (None, reason): "missing", "invalid" or "expired"."""
-    if not tok:
-        return None, "missing"
-    parts = tok.removeprefix("Bearer ").strip().split(".")
-    if len(parts) != 3 or not parts[0].isdigit() or not parts[1].isdigit():
-        return None, "invalid"
-    uid, iat = int(parts[0]), int(parts[1])
-    if not hmac.compare_digest(_sign(uid, iat), parts[2]):
-        return None, "invalid"
-    if time.time() > iat + SESSION_SECONDS:
-        return None, "expired"
-    return uid, ""
-
-
-def parse_token(tok: str | None) -> int | None:
-    return token_info(tok)[0]
-
-
-def expires_at(tok: str) -> str:
-    iat = int(tok.removeprefix("Bearer ").strip().split(".")[1])
-    return datetime.fromtimestamp(iat + SESSION_SECONDS, timezone.utc).isoformat()
+SESSION_SECONDS = auth.SESSION_SECONDS
+PASSWORD_CHANGE_HEADER = {"X-Nexus-Password-Change": "required"}
 
 
 def db():
@@ -119,12 +75,57 @@ def db():
         yield s
 
 
-def current_user(authorization: str | None = Header(None), s: Session = Depends(db)) -> User:
-    uid, why = token_info(authorization)
-    u = s.get(User, uid) if uid else None
+def user_from_token(s: Session, tok: str | None) -> tuple[User | None, str]:
+    """(user, "") for a valid session, else (None, reason): missing | invalid | expired | revoked | disabled."""
+    claims, why = auth.read_token(tok)
+    if not claims:
+        return None, why
+    u = s.get(User, int(claims["sub"]))
     if not u:
-        raise HTTPException(401, "Session expired. Please sign in again." if why == "expired" else "Sign in required")
+        return None, "invalid"
+    if not u.active:
+        return None, "disabled"
+    if claims.get("ver") != (u.token_version or 0):
+        return None, "revoked"
+    return u, ""
+
+
+def _auth_error(why: str) -> HTTPException:
+    msg = {"expired": "Session expired. Please sign in again.",
+           "revoked": "Your session ended because your account changed. Please sign in again.",
+           "disabled": "This account is disabled. Contact your Nexus administrator."}.get(why, "Sign in required")
+    return HTTPException(401, msg)
+
+
+def session_user(authorization: str | None = Header(None), s: Session = Depends(db)) -> User:
+    """Any signed-in user, including one who must still change a temporary password."""
+    u, why = user_from_token(s, authorization)
+    if not u:
+        raise _auth_error(why)
     return u
+
+
+def current_user(u: User = Depends(session_user)) -> User:
+    """A signed-in user with their own password (the normal guard for every app endpoint)."""
+    if u.must_change_password:
+        raise HTTPException(403, "Please choose a new password before continuing.", headers=PASSWORD_CHANGE_HEADER)
+    return u
+
+
+def admin_user(u: User = Depends(current_user)) -> User:
+    if u.role != "admin":
+        raise HTTPException(403, "Admin role required")
+    return u
+
+
+def audit(s: Session, action: str, actor: User | None = None, target: str = "", detail: str = "",
+          ip: str = "") -> None:
+    s.add(AuditLog(action=action, actor_id=actor.id if actor else None,
+                   actor=f"{actor.name} <{actor.email}>" if actor else "system", target=target, detail=detail, ip=ip))
+
+
+def _ip(req: Request | None) -> str:
+    return (req.client.host if req and req.client else "")[:64]
 
 
 def staff(u: User = Depends(current_user)) -> User:
@@ -182,7 +183,34 @@ def require(s: Session, i: Idea, u: User, action: str) -> None:
 
 # ----------------------------------------------------------------- schemas
 class LoginIn(BaseModel):
-    email: str
+    email: str = Field(min_length=3, max_length=120)
+    password: str = Field(min_length=1, max_length=200)
+
+
+class PasswordChangeIn(BaseModel):
+    current_password: str = Field(min_length=1, max_length=200)
+    new_password: str = Field(min_length=1, max_length=200)
+
+
+ROLES = ("employee", "reviewer", "admin")
+EMAIL_RE = r"^[^@\s]+@[^@\s]+\.[^@\s]+$"
+
+
+class UserCreateIn(BaseModel):
+    name: str = Field(min_length=2, max_length=80)
+    email: str = Field(min_length=5, max_length=120, pattern=EMAIL_RE)
+    role: str = Field(pattern="^(employee|reviewer|admin)$")
+    department: str = Field(default="", max_length=40)
+    title: str = Field(default="", max_length=80)
+
+
+class UserPatchIn(BaseModel):
+    name: str | None = Field(default=None, min_length=2, max_length=80)
+    email: str | None = Field(default=None, min_length=5, max_length=120, pattern=EMAIL_RE)
+    role: str | None = Field(default=None, pattern="^(employee|reviewer|admin)$")
+    department: str | None = Field(default=None, max_length=40)
+    title: str | None = Field(default=None, max_length=80)
+    active: bool | None = None
 
 
 class IdeaIn(BaseModel):   # limits shared with the Excel template (intake.FIELDS)
@@ -297,13 +325,75 @@ def ai_status():
     return ai.ai_status()
 
 
+def _session_payload(u: User) -> dict:
+    tok, exp = auth.issue_token(u)
+    return {"token": tok, "token_type": "Bearer", "user": sv.user_dict(u), "expires_at": exp,
+            "session_hours": SESSION_SECONDS / 3600, "must_change_password": bool(u.must_change_password)}
+
+
 @app.post("/api/auth/login")
-def login(body: LoginIn, s: Session = Depends(db)):
-    u = s.scalars(select(User).where(User.email == body.email.strip().lower())).first()
+def login(body: LoginIn, req: Request, s: Session = Depends(db)):
+    email = body.email.strip().lower()
+    u = s.scalars(select(User).where(User.email == email)).first()
+    wrong = HTTPException(401, "Email or password is incorrect.")
     if not u:
-        raise HTTPException(404, "Unknown demo user")
-    tok = make_token(u.id)
-    return {"token": tok, "user": sv.user_dict(u), "expires_at": expires_at(tok), "session_hours": SESSION_SECONDS / 3600}
+        auth.burn_time(body.password)   # same delay as a real check: no hint that the email is unknown
+        audit(s, "login_failed", None, email, "unknown email", _ip(req)); s.commit()
+        raise wrong
+    nowt = datetime.now(timezone.utc).replace(tzinfo=None)
+    if u.locked_until and u.locked_until > nowt:
+        mins = max(1, round((u.locked_until - nowt).total_seconds() / 60))
+        audit(s, "login_blocked", u, u.email, "account locked", _ip(req)); s.commit()
+        raise HTTPException(423, f"Too many wrong passwords. Try again in {mins} minute{'s' if mins != 1 else ''}, "
+                                 "or ask an administrator to reset your password.")
+    if not auth.verify_password(body.password, u.password_hash):
+        u.failed_logins = (u.failed_logins or 0) + 1
+        left = auth.MAX_FAILED_LOGINS - u.failed_logins
+        if left <= 0:
+            from datetime import timedelta
+            u.locked_until, u.failed_logins = nowt + timedelta(minutes=auth.LOCK_MINUTES), 0
+            audit(s, "account_locked", u, u.email, f"{auth.MAX_FAILED_LOGINS} wrong passwords", _ip(req)); s.commit()
+            raise HTTPException(423, f"Too many wrong passwords. Your account is locked for {auth.LOCK_MINUTES} minutes.")
+        audit(s, "login_failed", u, u.email, "wrong password", _ip(req)); s.commit()
+        if left <= 2:
+            raise HTTPException(401, f"Email or password is incorrect. {left} attempt{'s' if left != 1 else ''} left before the account is locked.")
+        raise wrong
+    if not u.active:
+        audit(s, "login_blocked", u, u.email, "account disabled", _ip(req)); s.commit()
+        raise HTTPException(403, "This account is disabled. Contact your Nexus administrator.")
+    u.failed_logins, u.locked_until, u.last_login_at = 0, None, nowt
+    audit(s, "login", u, u.email, "temporary password" if u.must_change_password else "", _ip(req))
+    s.commit()
+    return _session_payload(u)
+
+
+@app.post("/api/auth/change-password")
+def change_password(body: PasswordChangeIn, req: Request, u: User = Depends(session_user), s: Session = Depends(db)):
+    """Replace a temporary password (first sign-in) or change your own password. Ends every other session."""
+    u = s.get(User, u.id)
+    if not auth.verify_password(body.current_password, u.password_hash):
+        audit(s, "password_change_failed", u, u.email, "wrong current password", _ip(req)); s.commit()
+        raise HTTPException(400, "Your current password is incorrect.")
+    problems = auth.password_problems(body.new_password, u.email, u.name)
+    if auth.verify_password(body.new_password, u.password_hash):
+        problems.append("Choose a password different from the current one")
+    if problems:
+        raise HTTPException(422, [{"loc": ["body", "new_password"], "msg": p, "type": "value_error"} for p in problems])
+    u.password_hash = auth.hash_password(body.new_password)
+    u.must_change_password = False
+    u.password_changed_at = datetime.now(timezone.utc).replace(tzinfo=None)
+    u.token_version = (u.token_version or 0) + 1
+    audit(s, "password_changed", u, u.email, "", _ip(req))
+    s.commit()
+    return _session_payload(u)
+
+
+@app.get("/api/auth/policy")
+def password_policy():
+    """Password rules, so the apps can show and check them while the user types."""
+    return {"min": auth.PASSWORD_MIN, "max": auth.PASSWORD_MAX, "rules": auth.PASSWORD_RULES,
+            "lockout": {"attempts": auth.MAX_FAILED_LOGINS, "minutes": auth.LOCK_MINUTES},
+            "session_hours": SESSION_SECONDS / 3600}
 
 
 @app.get("/api/rules")
@@ -315,13 +405,151 @@ def rules():
 
 
 @app.get("/api/users")
-def users(s: Session = Depends(db)):
-    return [sv.user_dict(u) for u in s.scalars(select(User).order_by(User.id))]
+def users(_u: User = Depends(current_user), s: Session = Depends(db)):
+    """Active people, for pickers (assignees, owners). Signed-in users only."""
+    return [sv.user_dict(u) for u in s.scalars(select(User).where(User.active.is_(True)).order_by(User.name))]
 
 
 @app.get("/api/me")
-def me(u: User = Depends(current_user), authorization: str | None = Header(None)):
-    return sv.user_dict(u) | {"expires_at": expires_at(authorization)}
+def me(u: User = Depends(session_user), authorization: str | None = Header(None)):
+    claims, _ = auth.read_token(authorization)
+    return sv.user_dict(u) | {"expires_at": auth.iso(claims["exp"]), "must_change_password": bool(u.must_change_password)}
+
+
+# ----------------------------------------------------------------- user administration (admin only)
+def _admin_user_dict(u: User) -> dict:
+    nowt = datetime.now(timezone.utc).replace(tzinfo=None)
+    t = lambda d: d.replace(tzinfo=timezone.utc).isoformat() if d else None  # noqa: E731
+    return sv.user_dict(u) | {
+        "active": bool(u.active), "must_change_password": bool(u.must_change_password),
+        "locked": bool(u.locked_until and u.locked_until > nowt), "locked_until": t(u.locked_until),
+        "last_login_at": t(u.last_login_at), "password_changed_at": t(u.password_changed_at), "created_at": t(u.created_at)}
+
+
+def _active_admins(s: Session, but: int | None = None) -> int:
+    q = select(User).where(User.role == "admin", User.active.is_(True))
+    return sum(1 for x in s.scalars(q) if x.id != but)
+
+
+def _send_password(u: User, pw: str, reset: bool) -> dict:
+    subject, body = mailer.account_email(u.name, u.email, u.role, pw, reset)
+    res = mailer.send(u.email, subject, body)
+    out = {"delivery": res["delivery"]}
+    if res["delivery"] != "sent":   # no email went out: the admin sees the password once to pass it on
+        out["temporary_password"] = pw
+        out["note"] = ("No email server is set up, so the email was saved in server/outbox instead. "
+                       "Give this temporary password to the person directly; it is shown only once."
+                       if res["delivery"] == "outbox" else
+                       f"The email could not be sent ({res.get('error', 'unknown error')}). "
+                       "Give this temporary password to the person directly; it is shown only once.")
+    return out
+
+
+@app.get("/api/admin/users")
+def admin_list_users(_a: User = Depends(admin_user), s: Session = Depends(db)):
+    return [_admin_user_dict(u) for u in s.scalars(select(User).order_by(User.name))]
+
+
+@app.post("/api/admin/users", status_code=201)
+def admin_create_user(body: UserCreateIn, req: Request, a: User = Depends(admin_user), s: Session = Depends(db)):
+    email = body.email.strip().lower()
+    if s.scalars(select(User).where(User.email == email)).first():
+        raise HTTPException(409, [{"loc": ["body", "email"], "msg": "A user with this email already exists", "type": "value_error"}])
+    pw = auth.temporary_password()
+    u = User(name=body.name.strip(), email=email, role=body.role, department=body.department.strip(),
+             title=body.title.strip(), password_hash=auth.hash_password(pw), must_change_password=True,
+             active=True, token_version=0, failed_logins=0)
+    s.add(u); s.flush()
+    sent = _send_password(u, pw, reset=False)
+    audit(s, "user_created", a, email, f"role {u.role}; email {sent['delivery']}", _ip(req))
+    s.commit()
+    return {"user": _admin_user_dict(u), **sent}
+
+
+@app.patch("/api/admin/users/{uid}")
+def admin_update_user(uid: int, body: UserPatchIn, req: Request, a: User = Depends(admin_user), s: Session = Depends(db)):
+    u = s.get(User, uid)
+    if not u:
+        raise HTTPException(404, "User not found")
+    ch = body.model_dump(exclude_none=True)
+    if "email" in ch:
+        ch["email"] = ch["email"].strip().lower()
+        other = s.scalars(select(User).where(User.email == ch["email"], User.id != uid)).first()
+        if other:
+            raise HTTPException(409, [{"loc": ["body", "email"], "msg": "A user with this email already exists", "type": "value_error"}])
+    losing_admin = u.role == "admin" and u.active and (ch.get("role", "admin") != "admin" or ch.get("active") is False)
+    if losing_admin and u.id == a.id:
+        raise HTTPException(400, "You can't remove your own admin access or disable your own account.")
+    if losing_admin and _active_admins(s, but=u.id) == 0:
+        raise HTTPException(400, "Nexus needs at least one active admin. Make someone else admin first.")
+    changes = []
+    for k, v in ch.items():
+        v = v.strip() if isinstance(v, str) else v
+        if getattr(u, k) != v:
+            changes.append(f"{k}: {getattr(u, k)} -> {v}")
+            setattr(u, k, v)
+    if any(c.startswith(("role:", "active:", "email:")) for c in changes):
+        u.token_version = (u.token_version or 0) + 1   # sign them out everywhere; new rights apply at next sign-in
+    if changes:
+        audit(s, "user_updated", a, u.email, "; ".join(changes), _ip(req))
+    s.commit()
+    return _admin_user_dict(u)
+
+
+@app.post("/api/admin/users/{uid}/reset-password")
+def admin_reset_password(uid: int, req: Request, a: User = Depends(admin_user), s: Session = Depends(db)):
+    """New temporary password (emailed), forced change at next sign-in, every session ended, lock cleared."""
+    u = s.get(User, uid)
+    if not u:
+        raise HTTPException(404, "User not found")
+    pw = auth.temporary_password()
+    u.password_hash, u.must_change_password = auth.hash_password(pw), True
+    u.token_version = (u.token_version or 0) + 1
+    u.failed_logins, u.locked_until = 0, None
+    sent = _send_password(u, pw, reset=True)
+    audit(s, "password_reset", a, u.email, f"email {sent['delivery']}", _ip(req))
+    s.commit()
+    return {"user": _admin_user_dict(u), **sent}
+
+
+@app.post("/api/admin/users/{uid}/unlock")
+def admin_unlock(uid: int, req: Request, a: User = Depends(admin_user), s: Session = Depends(db)):
+    u = s.get(User, uid)
+    if not u:
+        raise HTTPException(404, "User not found")
+    u.failed_logins, u.locked_until = 0, None
+    audit(s, "user_unlocked", a, u.email, "", _ip(req))
+    s.commit()
+    return _admin_user_dict(u)
+
+
+@app.get("/api/admin/audit")
+def admin_audit(limit: int = Query(200, ge=1, le=1000), _a: User = Depends(admin_user), s: Session = Depends(db)):
+    rows = s.scalars(select(AuditLog).order_by(AuditLog.id.desc()).limit(limit))
+    return [{"id": r.id, "at": r.at.replace(tzinfo=timezone.utc).isoformat(), "actor": r.actor, "action": r.action,
+             "target": r.target, "detail": r.detail, "ip": r.ip} for r in rows]
+
+
+@app.get("/api/admin/email-status")
+def admin_email_status(_a: User = Depends(admin_user)):
+    return mailer.status()
+
+
+class TestEmailIn(BaseModel):
+    to: str = Field(default="", max_length=120)
+
+
+@app.post("/api/admin/email-test")
+def admin_email_test(body: TestEmailIn, req: Request, a: User = Depends(admin_user), s: Session = Depends(db)):
+    """Send a test email (to the admin unless another address is given) to check the email settings."""
+    import re
+    to = (body.to or a.email).strip()
+    if not re.match(EMAIL_RE, to):
+        raise HTTPException(422, [{"loc": ["body", "to"], "msg": "Enter a valid email address", "type": "value_error"}])
+    res = mailer.send(to, *mailer.test_message(to))
+    audit(s, "email_test", a, to, res["delivery"] + (f": {res['error']}" if res.get("error") else ""), _ip(req))
+    s.commit()
+    return {"to": to, **res, **({"file": None} if "file" in res else {})}
 
 
 # ----------------------------------------------------------------- ideas
@@ -700,9 +928,11 @@ def import_template(u: User = Depends(current_user), s: Session = Depends(db)):
 @app.post("/api/import/template")
 def import_template_form(token: str = Form(""), s: Session = Depends(db)):
     """Web portal: a plain form post (token in the body, never in the URL), so the browser saves the file itself."""
-    uid, why = token_info(token)
-    if uid is None or not s.get(User, uid):
-        raise HTTPException(401, "Session expired. Please sign in again." if why == "expired" else "Sign in required")
+    u, why = user_from_token(s, token)
+    if not u:
+        raise _auth_error(why)
+    if u.must_change_password:
+        raise HTTPException(403, "Please choose a new password before continuing.", headers=PASSWORD_CHANGE_HEADER)
     return _template_response(s)
 
 
@@ -852,13 +1082,14 @@ def agent_log(iid: str, body: AgentLogIn, u: User = Depends(current_user), s: Se
 # ----------------------------------------------------------------- websocket
 @app.websocket("/ws")
 async def ws_endpoint(ws: WebSocket, token: str = Query("")):
-    uid, why = token_info(token)
-    if why == "expired":   # tell the app, which then shows the sign-in screen
-        await ws.accept()
-        await ws.close(code=4401, reason="Session expired")
-        return
     with SessionLocal() as s:
-        u = s.get(User, uid) if uid else None
+        u, why = user_from_token(s, token)
+    if why in ("expired", "revoked", "disabled"):   # tell the app, which then shows the sign-in screen
+        await ws.accept()
+        await ws.close(code=4401, reason="Session ended")
+        return
+    if u and u.must_change_password:
+        u = None   # no live events until a real password is set
     await hub.connect(ws, u.id if u else None, u.role if u else "anonymous")
     hub.emit("presence", online=hub.online)
     try:

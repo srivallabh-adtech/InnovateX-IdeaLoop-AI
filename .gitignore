@@ -23,3 +23,7 @@ desktop/runtime/downloads/
 web/.next-standalone/
 deploy/
 desktop/server.json
+
+server/outbox/
+server/demo-logins.txt   # older builds wrote temporary passwords here
+server/mail.env
