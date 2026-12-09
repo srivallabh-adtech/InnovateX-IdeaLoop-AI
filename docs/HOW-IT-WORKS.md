@@ -95,9 +95,40 @@ Python only does arithmetic (the weighted total, ROI maths) and enforces the wor
 The server starts its two model processes itself and restarts them if they crash; the desktop app starts
 its model when it opens and stops it when it closes. Nothing else needs installing.
 
-**No keys, no cloud, no `.env`.** Every model is open source and runs on your machines. There are no
-settings to fill in; the only secret (the key that signs login tokens) is generated on first start
-and kept in `server/.secret`.
+**No keys, no cloud, no `.env` (by default).** Every model is open source and runs on your machines.
+There are no settings to fill in; the only secret (the server key) is generated on first start and kept
+in `server/.secret`. It signs login tokens and encrypts saved API keys.
+
+### Choosing a provider (AI Settings)
+
+The web portal's **AI Settings** page (admin only, `web/app/settings/page.tsx`) sets each of the server's
+three AI services on its own:
+
+| Service | Used for | Providers offered |
+|---|---|---|
+| **Text model** | evaluation, duplicate judgement, suggestions, fusion, voice structuring, twin assumptions, Ask AI, server-side agent | built-in, OpenAI, Gemini, Groq, OpenRouter (incl. Claude), Mistral, DeepSeek, Ollama, any OpenAI-compatible |
+| **Embeddings** | duplicate search | built-in, OpenAI, Gemini, Mistral, Ollama, any OpenAI-compatible |
+| **Speech-to-text** | voice ideas | built-in Whisper, OpenAI, Gemini, Groq, any OpenAI-compatible |
+
+For each service: pick the provider (the address fills in), paste the API key, **Test connection** (it
+lists the provider's models and makes one small request), choose the model, **Save**. The change applies
+at once, with no restart.
+
+* **Keys.** Stored in the database (`settings` table) encrypted with the server key; the page only ever
+  sees the last 4 characters. A saved key is reused only for the same provider and address, never sent
+  to a different provider. If `.secret` is replaced, saved keys can no longer be read and the page asks
+  for them again.
+* **One adapter.** Every provider is spoken to in the OpenAI API format (`server/app/ai.py`): `/chat/completions`,
+  `/embeddings`, `/audio/transcriptions` (Gemini: the recording goes to the chat model). The answer schemas
+  are sent as structured output; a provider that refuses a schema gets plain JSON mode with the schema in
+  the prompt, and Pydantic checks the answer either way. Rate limits (429) and passing errors are retried.
+* **Built-in models only when used.** `runtime.py` downloads and starts only the built-in models that a
+  service is set to. On a server started with `NEXUS_RUNTIME=off` the built-in option is greyed out.
+* **Duplicate thresholds** (0.40 / 0.45 / 0.60 in `ai.py`) were tuned for MiniLM. Another embedding model
+  may need different values; check with `test_live_ai.py`. Changing the embedding model re-embeds each
+  idea the next time it is checked.
+* **Privacy.** A service set to a provider sends idea text (or voice recordings) to that provider.
+* The desktop app's built-in model (coding agent, voice fallback) is not affected.
 
 **Accurate answers.** Every AI call asks for JSON that matches a fixed schema, and llama.cpp
 *forces* the output to match it (grammar-constrained decoding). So the AI cannot return a missing
@@ -171,6 +202,7 @@ Desktop app                          Server                                  Des
 | Re-run analysis, save digital-twin assumptions, confirm/dismiss overlap links | own ideas only | ✓ | ✓ |
 | Milestones, impact numbers, agent notes on an approved idea | if author or ticket assignee | ✓ | ✓ |
 | Ask AI about the portfolio | – | ✓ | ✓ |
+| AI Settings (providers, API keys) | – | – | ✓ |
 
 **Sessions.** The token is a JWT (HS256, signed with `server/.secret`) with the user id, role, issue and
 expiry times, issuer/audience and a `ver` number; the signature covers every claim, so none can be
@@ -359,12 +391,13 @@ because AI steps can take longer than the default 30 s).
 | **Boards** (`/board`) | all | Kanban of tickets: New → Active → Resolved → Closed |
 | **Execution + Impact** (`/execution`) | all | milestones and real measured impact after delivery |
 | **Ask AI** (on dashboard) | reviewer, admin | questions about the portfolio, answered from the database |
+| **AI Settings** (`/settings`) | admin | the provider, model and API key of each AI service (section 3) |
 
 ---
 
 ## 8. All server endpoints
 
-All are under `http://<server>:8000`: 51 HTTP endpoints plus the socket. Everything except health,
+All are under `http://<server>:8000`: 54 HTTP endpoints plus the socket. Everything except health,
 AI status, rules, password policy and login needs `Authorization: Bearer <token>`; the socket takes the same token as
 `/ws?token=<token>`.
 
@@ -439,6 +472,9 @@ AI status, rules, password policy and login needs `Authorization: Bearer <token>
 |---|---|---|
 | GET | `/api/dashboard` | numbers for the Command Center |
 | POST | `/api/ask` | Ask AI about the portfolio (reviewer/admin) |
+| GET | `/api/admin/ai-settings` | each AI service's provider and model, the presets (admin; keys never returned) |
+| PUT | `/api/admin/ai-settings` | save the provider, model and API key of one or more services (admin) |
+| POST | `/api/admin/ai-settings/test` | try settings before saving: list models, one small request (admin) |
 
 **Capture helpers and desktop**
 
@@ -462,8 +498,10 @@ Interactive API docs: http://localhost:8000/docs
 |---|---|
 | `server/app/main.py` | all endpoints, login token, speech-to-text, startup/shutdown |
 | `server/app/services.py` | workflow rules, tickets, AI job worker and retry loop, dashboard numbers |
-| `server/app/ai.py` | every AI call: prompts, JSON schemas, calls to the local model, embeddings |
-| `server/app/runtime.py` | downloads, checks and runs the two `llama-server` processes |
+| `server/app/ai.py` | every AI call: prompts, JSON schemas, calls to the chosen model (built-in or provider), embeddings, speech on a provider |
+| `server/app/aiconfig.py` | AI Settings: provider presets, each service's choice, saving with encrypted keys |
+| `server/app/security.py` | the server key (`.secret`): signs login tokens, encrypts API keys |
+| `server/app/runtime.py` | downloads, checks and runs the `llama-server` processes the AI Settings use |
 | `server/app/models.py` | database tables |
 | `server/app/hub.py` | WebSocket broadcast |
 | `server/app/seed.py` | the 9 demo users (6 employees, 2 reviewers, 1 admin) and 8 sample ideas |

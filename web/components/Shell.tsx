@@ -1,7 +1,7 @@
 "use client";
 import { useQuery } from "@tanstack/react-query";
 import clsx from "clsx";
-import { Activity, Boxes, Cpu, FlaskConical, Gauge, GitFork, Kanban, KeyRound, Lightbulb, LogOut, Orbit, Rocket, ShieldCheck, UsersRound } from "lucide-react";
+import { Activity, Boxes, Cpu, FlaskConical, Gauge, GitFork, Kanban, KeyRound, Lightbulb, LogOut, Orbit, Rocket, ShieldCheck, SlidersHorizontal, UsersRound } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import React from "react";
@@ -18,6 +18,7 @@ const NAV = [
   { href: "/board", label: "Boards", icon: Kanban, roles: ["admin", "reviewer", "employee"] },
   { href: "/execution", label: "Execution + Impact", icon: Rocket, roles: ["admin", "reviewer", "employee"] },
   { href: "/admin/users", label: "Users & Access", icon: UsersRound, roles: ["admin"] },
+  { href: "/settings", label: "AI Settings", icon: SlidersHorizontal, roles: ["admin"] },
 ];
 
 export default function Shell({ children }: { children: React.ReactNode }) {

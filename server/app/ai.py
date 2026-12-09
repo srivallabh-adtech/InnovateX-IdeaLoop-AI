@@ -1,31 +1,38 @@
 """AI layer: every judgement comes from a model. There is no rule engine and no hardcoded fallback.
 
-All models are open source and run on this machine through the built-in llama.cpp runtime
-(app/runtime.py): Qwen3-4B-Instruct-2507 (Apache-2.0) for every judgement and all writing.
-No cloud service, no API key, and no idea text leaves the server.
-Embeddings (duplicate / overlap search) come from the built-in all-MiniLM-L6-v2 model.
+Which model answers is chosen per service on the web portal's AI Settings page (aiconfig.py):
+  local (default)  the built-in llama.cpp runtime (app/runtime.py): Qwen3-4B-Instruct-2507 for every
+                   judgement and all writing, all-MiniLM-L6-v2 for embeddings, Whisper for speech.
+                   No cloud service, no API key, and no idea text leaves the server.
+  a provider       any API in the OpenAI format (OpenAI, Gemini, Groq, OpenRouter, Mistral, DeepSeek,
+                   Ollama...), with an API key. Idea text, or the recording, is sent to that provider.
 
 If no model can answer, the call raises AIUnavailable. The job is marked failed with that
 message and can be re-run once a model is available. Nothing is made up locally.
 
 Accuracy design:
   1. Anchored rubric in the prompt (the score levels the model must use).
-  2. JSON-schema constrained output, temperature 0, fixed seed (llama.cpp grammar).
+  2. JSON-schema constrained output at temperature 0 (local: llama.cpp grammar and a fixed seed;
+     a provider that refuses the schema gets plain JSON mode with the schema in the prompt).
   3. Pydantic validation and one repair retry on a malformed answer.
   4. Python only does arithmetic on the model's scores (weighted total, ROI maths).
 """
 from __future__ import annotations
 
+import base64
+import io
+import json
 import re
 import threading
 import time
+import wave
 from typing import Literal
 
 import httpx
 import numpy as np
 from pydantic import BaseModel, Field, ValidationError, confloat, conint, create_model
 
-from . import runtime
+from . import aiconfig, runtime
 
 LLM_TIMEOUT = 300
 # Embedding search only picks candidates; the model then decides whether they really overlap.
@@ -35,6 +42,7 @@ PREVIEW_MIN_SIM = 0.45     # shown while typing
 HIGH_SIM = 0.60
 
 _gen_lock = threading.Lock()   # CPU box: one local generation at a time
+RETRY_STATUS = (429, 500, 502, 503, 504)   # provider rate limit or passing error: wait and try again
 
 
 class AIUnavailable(RuntimeError):
@@ -179,14 +187,41 @@ class TwinAssumptionsOut(BaseModel):
 
 
 # ----------------------------------------------------------------- model access
-def local_model_name() -> str:
-    return runtime.MANIFEST["models"]["server-chat"]["file"]
+def _cfg(service: str, cfg: dict | None = None) -> dict:
+    return cfg or aiconfig.get(service)
 
 
-def _runtime_hint() -> str:
+def ready(service: str, cfg: dict | None = None) -> bool:
+    """Can this service ("chat", "embed" or "speech") answer now?"""
+    c = _cfg(service, cfg)
+    if c["provider"] == "local":
+        return runtime.ENABLED if service == "speech" else runtime.ready(service)   # Whisper loads on first use
+    return bool(c["model"]) and (bool(c["api_key"]) or aiconfig.PRESETS[c["provider"]]["key"] is not True)
+
+
+def model_name() -> str:
+    c = aiconfig.get("chat")
+    return runtime.MANIFEST["models"]["server-chat"]["file"] if c["provider"] == "local" else c["model"]
+
+
+def embed_model_name() -> str:
+    """Saved with each idea's vector: when it changes, ideas are embedded again on their next check."""
+    c = aiconfig.get("embed")
+    return runtime.MANIFEST["models"]["server-embed"]["file"] if c["provider"] == "local" else f"{c['provider']}:{c['model']}"
+
+
+def _unready_hint(service: str) -> str:
+    c = aiconfig.get(service)
+    if c["provider"] != "local":
+        name = aiconfig.label(c["provider"])
+        if c["key_unreadable"]:
+            return f"the saved {name} API key can no longer be read; enter it again on AI Settings"
+        if not c["model"]:
+            return f"no {name} model is chosen on AI Settings"
+        return f"no {name} API key is set on AI Settings"
     st = runtime.state
     if not runtime.ENABLED:
-        return "the built-in AI runtime is disabled (NEXUS_RUNTIME=off)"
+        return "the built-in AI runtime is disabled (NEXUS_RUNTIME=off); choose a provider on AI Settings"
     if st["phase"] == "downloading":
         return f"the built-in AI is still downloading ({st['detail']}, {st['progress'] or 0}%)"
     if st["phase"] in ("loading", "idle", "restarting"):
@@ -198,18 +233,103 @@ def _runtime_hint() -> str:
 
 def ai_status() -> dict:
     missing = []
-    if not runtime.ready("chat"):
-        missing.append("the text model (" + _runtime_hint() + ")")
-    if not runtime.ready("embed"):
-        missing.append("the embedding model (" + _runtime_hint() + ")")
+    if not ready("chat"):
+        missing.append("the text model (" + _unready_hint("chat") + ")")
+    if not ready("embed"):
+        missing.append("the embedding model (" + _unready_hint("embed") + ")")
     return {
+        "providers": {svc: aiconfig.get(svc)["provider"] for svc in aiconfig.SERVICES},
         "runtime": runtime.status(),
-        "generation_model": local_model_name() if runtime.ready("chat") else None,
-        "embedding_model": runtime.MANIFEST["models"]["server-embed"]["file"] if runtime.ready("embed") else None,
+        "generation_model": model_name() if ready("chat") else None,
+        "embedding_model": embed_model_name() if ready("embed") else None,
+        "speech_ready": ready("speech"),
         "ready": not missing,
         "missing": missing,
         "mode": "AI ready" if not missing else "AI unavailable: needs " + "; ".join(missing),
     }
+
+
+class ProviderError(RuntimeError):
+    """The model server answered with an HTTP error."""
+
+    def __init__(self, status: int, text: str):
+        super().__init__(f"HTTP {status}: {text}")
+        self.status, self.text = status, text
+
+
+def _post(service: str, path: str, cfg: dict | None = None, timeout: float = LLM_TIMEOUT, **kw) -> dict:
+    """POST to the service's model server (`kw`: json=, or data= and files=). Retries rate limits and
+    passing errors, up to 4 tries."""
+    c = _cfg(service, cfg)
+    if c["provider"] == "local":
+        kind = "embed" if service == "embed" else "chat"
+        url, headers = f"{runtime.url(kind)}/v1{path}", {}
+        lock = _gen_lock if kind == "chat" else None   # embeddings never wait behind a long generation
+    else:
+        url, lock = f"{c['base_url']}{path}", None
+        headers = {"Authorization": f"Bearer {c['api_key']}"} if c["api_key"] else {}
+    for attempt in range(4):
+        if lock:
+            with lock:
+                r = httpx.post(url, headers=headers, timeout=timeout, **kw)
+        else:
+            r = httpx.post(url, headers=headers, timeout=timeout, **kw)
+        if r.status_code not in RETRY_STATUS or attempt == 3:
+            break
+        wait = r.headers.get("retry-after", "")
+        time.sleep(min(30.0, float(wait)) if wait.isdigit() else 2.0 * 2 ** attempt)   # 2, 4, 8 s
+    if r.status_code >= 400:
+        raise ProviderError(r.status_code, r.text[:400])
+    return r.json()
+
+
+def _complete(body: dict, cfg: dict | None = None, service: str = "chat") -> str:
+    """One chat completion; returns the reply text."""
+    c = _cfg(service, cfg)
+    if c["provider"] != "local":
+        # llama.cpp-only sampling options out; no max_tokens, because "thinking" models spend part of it
+        # on reasoning and some models allow fewer tokens than others: the provider's own limit applies
+        body = {k: v for k, v in body.items() if k not in ("seed", "top_k", "top_p", "max_tokens")}
+        body["model"] = c["model"]
+    try:
+        out = _post(service, "/chat/completions", c, json=body)
+    except ProviderError as e:
+        if not (c["provider"] != "local" and e.status == 400 and "temperature" in e.text and "temperature" in body):
+            raise
+        # some reasoning models accept only their default temperature
+        out = _post(service, "/chat/completions", c, json={k: v for k, v in body.items() if k != "temperature"})
+    content = out["choices"][0]["message"].get("content") or ""
+    return re.sub(r"<think>.*?</think>", "", content, flags=re.S).strip()
+
+
+_PLAIN_JSON: set[str] = set()   # provider + model + schema combinations that refused the schema
+
+
+def _with_schema_in_prompt(messages: list[dict], schema: dict) -> list[dict]:
+    rule = "Reply with one JSON object that matches this JSON schema, and nothing else:\n" + json.dumps(schema)
+    if messages and messages[0]["role"] == "system":
+        return [{**messages[0], "content": messages[0]["content"] + "\n\n" + rule}, *messages[1:]]
+    return [{"role": "system", "content": rule}, *messages]
+
+
+def _complete_json(messages: list[dict], schema: dict, name: str, body: dict, cfg: dict | None = None) -> str:
+    """A completion forced to `schema`. Local: llama.cpp grammar. Provider: its structured output; if it
+    refuses the schema (many accept only part of JSON Schema), plain JSON mode with the schema in the
+    prompt, which Pydantic then checks."""
+    c = _cfg("chat", cfg)
+    plain = {**body, "messages": _with_schema_in_prompt(messages, schema), "response_format": {"type": "json_object"}}
+    tag = f"{c['provider']}|{c['base_url']}|{c['model']}|{name}"
+    if c["provider"] != "local" and tag in _PLAIN_JSON:
+        return _complete(plain, c)
+    try:
+        return _complete({**body, "messages": messages,
+                          "response_format": {"type": "json_schema", "json_schema": {"name": name, "schema": schema}}}, c)
+    except ProviderError as e:
+        if c["provider"] == "local" or e.status not in (400, 422):
+            raise
+        content = _complete(plain, c)   # raises again if the error was not about the schema (e.g. a bad key)
+        _PLAIN_JSON.add(tag)
+        return content
 
 
 def _inline(schema: dict) -> dict:
@@ -233,9 +353,8 @@ def _clean(content: str) -> str:
     return m.group(0) if m else content
 
 
-def local_json(system: str, user: str, schema: type[BaseModel], max_tokens: int = 1100,
-               base_url: str | None = None) -> BaseModel:
-    """Grammar-constrained generation on the built-in llama.cpp server, with one repair retry."""
+def json_call(system: str, user: str, schema: type[BaseModel], max_tokens: int = 1100) -> BaseModel:
+    """Schema-constrained generation on the chat service's model, with one repair retry."""
     sch = _inline(schema.model_json_schema())
     msgs = [{"role": "system", "content": system}, {"role": "user", "content": user}]
     last_err = ""
@@ -243,41 +362,41 @@ def local_json(system: str, user: str, schema: type[BaseModel], max_tokens: int 
         if last_err:
             msgs = msgs + [{"role": "user", "content":
                             f"Your previous answer was invalid: {last_err[:300]}. Return only valid JSON for the schema."}]
-        with _gen_lock:
-            r = httpx.post(f"{base_url or runtime.url('chat')}/v1/chat/completions", timeout=LLM_TIMEOUT, json={
-                "messages": msgs, "temperature": 0, "seed": 42, "max_tokens": max_tokens, "top_k": 20, "top_p": 0.8,
-                "response_format": {"type": "json_schema", "json_schema": {"name": schema.__name__, "schema": sch}},
-            })
-        r.raise_for_status()
+        content = _complete_json(msgs, sch, schema.__name__,
+                                 {"temperature": 0, "seed": 42, "max_tokens": max_tokens, "top_k": 20, "top_p": 0.8})
         try:
-            return schema.model_validate_json(_clean(r.json()["choices"][0]["message"]["content"]))
+            return schema.model_validate_json(_clean(content))
         except ValidationError as e:
             last_err = str(e)
     raise ValueError(f"model output failed validation twice: {last_err[:200]}")
 
 
 def llm_json(system: str, user: str, schema: type[BaseModel], max_tokens: int = 1100) -> tuple[BaseModel, str]:
-    """Ask the built-in model. Raises AIUnavailable when it is not ready or fails."""
-    if not runtime.ready("chat"):
-        raise AIUnavailable(f"No AI model available yet: {_runtime_hint()}.")
+    """Ask the chat service's model. Raises AIUnavailable when it is not ready or fails."""
+    if not ready("chat"):
+        raise AIUnavailable(f"No AI model available yet: {_unready_hint('chat')}.")
     try:
-        return local_json(system, user, schema, max_tokens), local_model_name()
+        return json_call(system, user, schema, max_tokens), model_name()
     except Exception as e:
         raise AIUnavailable(f"The AI model failed: {type(e).__name__}: {str(e)[:200]}") from e
 
 
 # ----------------------------------------------------------------- embeddings
+def _embed_raw(text: str, cfg: dict | None = None) -> list[float]:
+    c = _cfg("embed", cfg)
+    # all-MiniLM-L6-v2 reads up to 512 tokens; ~1500 chars keeps title, description and impact
+    body = {"input": text[:1500]} if c["provider"] == "local" else {"model": c["model"], "input": text[:8000]}
+    return _post("embed", "/embeddings", c, timeout=60, json=body)["data"][0]["embedding"]
+
+
 def embed(text: str) -> tuple[list[float], str]:
-    if not runtime.ready("embed"):
-        raise AIUnavailable(f"Embedding model not available: {_runtime_hint()}.")
+    if not ready("embed"):
+        raise AIUnavailable(f"Embedding model not available: {_unready_hint('embed')}.")
     try:
-        # all-MiniLM-L6-v2 reads up to 512 tokens; ~1500 chars keeps title, description and impact
-        r = httpx.post(f"{runtime.url('embed')}/v1/embeddings", json={"input": text[:1500]}, timeout=60)
-        r.raise_for_status()
+        v = np.array(_embed_raw(text), dtype=np.float32)
     except Exception as e:
         raise AIUnavailable(f"Embedding failed: {e}") from e
-    v = np.array(r.json()["data"][0]["embedding"], dtype=np.float32)
-    return (v / (np.linalg.norm(v) or 1)).tolist(), runtime.MANIFEST["models"]["server-embed"]["file"]
+    return (v / (np.linalg.norm(v) or 1)).tolist(), embed_model_name()
 
 
 def cosine_top(query: list[float], items: list[tuple[str, list[float]]], k: int = 6) -> list[tuple[str, float]]:
@@ -426,20 +545,90 @@ def structure_transcript(text: str, department_hint: str = "") -> StructuredIdea
 
 # ----------------------------------------------------------------- generic chat (agent + ask)
 def chat(messages: list[dict], want_json: bool = True, json_schema: dict | None = None, max_tokens: int = 2500) -> dict:
-    """Free-form chat on the built-in model (server-side coding agent)."""
-    if not runtime.ready("chat"):
-        raise AIUnavailable(f"No chat model available: {_runtime_hint()}.")
+    """Free-form chat on the chat service's model (server-side coding agent, Ask AI)."""
+    if not ready("chat"):
+        raise AIUnavailable(f"No chat model available: {_unready_hint('chat')}.")
+    body = {"temperature": 0.1, "max_tokens": max_tokens}
     try:
-        with _gen_lock:
-            r = httpx.post(f"{runtime.url('chat')}/v1/chat/completions", timeout=LLM_TIMEOUT, json={
-                "messages": messages, "temperature": 0.1, "max_tokens": max_tokens,
-                **({"response_format": {"type": "json_schema", "json_schema": {"name": "AgentReply", "schema": json_schema}}}
-                   if json_schema else {"response_format": {"type": "json_object"}} if want_json else {})})
-        r.raise_for_status()
+        if json_schema:
+            content = _complete_json(messages, json_schema, "AgentReply", body)
+        else:
+            content = _complete({**body, "messages": messages,
+                                 **({"response_format": {"type": "json_object"}} if want_json else {})})
     except Exception as e:
         raise AIUnavailable(f"The AI model failed: {e}") from e
-    content = re.sub(r"<think>.*?</think>", "", r.json()["choices"][0]["message"]["content"], flags=re.S).strip()
-    return {"content": content, "provider": "local", "model": local_model_name()}
+    return {"content": content, "provider": aiconfig.get("chat")["provider"], "model": model_name()}
+
+
+# ----------------------------------------------------------------- speech-to-text on a provider
+def _wav(samples: np.ndarray) -> bytes:
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(16000)
+        w.writeframes((np.clip(samples, -1, 1) * 32767).astype("<i2").tobytes())
+    return buf.getvalue()
+
+
+def _transcribe_raw(samples: np.ndarray, cfg: dict | None = None) -> str:
+    c = _cfg("speech", cfg)
+    wav = _wav(samples)
+    if aiconfig.speech_mode(c["provider"]) == "chat_audio":   # e.g. Gemini: the recording goes to the chat model
+        return _complete({"temperature": 0, "messages": [{"role": "user", "content": [
+            {"type": "text", "text": "Transcribe this English speech word for word. Reply with the transcript "
+                                     "only, no labels or comments. If nobody speaks, reply with nothing."},
+            {"type": "input_audio", "input_audio": {"data": base64.b64encode(wav).decode(), "format": "wav"}},
+        ]}]}, c, service="speech")
+    out = _post("speech", "/audio/transcriptions", c, data={"model": c["model"], "language": "en"},
+                files={"file": ("speech.wav", wav, "audio/wav")})
+    return (out.get("text") or "").strip()
+
+
+def transcribe(samples: np.ndarray) -> str:
+    """Speech-to-text on the speech service's provider, from 16 kHz mono samples. (The built-in
+    provider uses Whisper inside the server instead: main.py.)"""
+    if not ready("speech"):
+        raise AIUnavailable(f"Speech-to-text not available: {_unready_hint('speech')}.")
+    try:
+        return _transcribe_raw(samples)
+    except Exception as e:
+        raise AIUnavailable(f"Speech-to-text failed: {type(e).__name__}: {str(e)[:200]}") from e
+
+
+# ----------------------------------------------------------------- AI Settings: test a provider
+def check_provider(service: str, cfg: dict) -> dict:
+    """Before saving: list the provider's models and make one small request with these settings."""
+    if cfg["provider"] == "local":
+        st = runtime.status()
+        return {"ok": True, "models": [], "detail": f"Built-in models: {st['phase']}" + (f" ({st['error']})" if st["error"] else "")}
+    models: list[str] = []
+    try:
+        headers = {"Authorization": f"Bearer {cfg['api_key']}"} if cfg["api_key"] else {}
+        r = httpx.get(f"{cfg['base_url']}/models", headers=headers, timeout=20)
+        if r.status_code < 400:
+            models = sorted({str(m.get("id", "")).removeprefix("models/") for m in r.json().get("data", []) if m.get("id")})[:500]
+    except Exception:
+        pass   # not every provider lists its models; the request below is the real test
+    if not cfg["model"]:
+        return {"ok": bool(models), "models": models,
+                "detail": f"Connected: {len(models)} models available. Choose one, then test again." if models
+                else "Could not list models. Check the address and the API key, or type the model name."}
+    try:
+        t = time.time()
+        if service == "chat":
+            reply = _complete({"temperature": 0, "messages": [{"role": "user", "content": "Reply with the word OK."}]}, cfg)
+            detail = f"{cfg['model']} answered \"{reply[:40]}\""
+        elif service == "embed":
+            detail = f"{cfg['model']} returned a vector of {len(_embed_raw('Nexus connection test', cfg))} numbers"
+        else:
+            _transcribe_raw(np.zeros(8000, dtype=np.float32), cfg)   # half a second of silence
+            detail = f"{cfg['model']} accepted a test recording"
+        return {"ok": True, "models": models, "detail": f"{detail} in {time.time() - t:.1f} s."}
+    except ProviderError as e:
+        return {"ok": False, "models": models, "detail": f"The provider refused the request ({e})"}
+    except Exception as e:
+        return {"ok": False, "models": models, "detail": f"Could not reach the provider: {type(e).__name__}: {str(e)[:200]}"}
 
 
 # ----------------------------------------------------------------- digital twin

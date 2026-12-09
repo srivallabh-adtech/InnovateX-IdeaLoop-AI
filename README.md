@@ -4,7 +4,7 @@ Transform a basic employee idea submission process into an intelligent, AI-power
 
 Takes an employee idea from capture to measured impact: **capture → AI evaluation → duplicate detection → improve or fuse → human review → approval → implementation → impact**.
 
-* **Local and open source.** All AI runs on your own machines with open models. No API key, no cloud service, no `.env`, no internet needed once set up.
+* **Local by default, any provider if you want.** Out of the box all AI runs on your own machines with open models: no API key, no cloud service, no `.env`, no internet needed once set up. An admin can switch each AI service (text model, embeddings, speech-to-text) to any OpenAI-compatible provider with an API key (OpenAI, Gemini, Groq, OpenRouter, Mistral, DeepSeek, Ollama...) on the web portal's **AI Settings** page.
 * **AI makes every judgement.** Scores, duplicates, suggestions and fusion come from models; there is no rule engine and no hardcoded fallback. Python only does arithmetic and enforces the workflow.
 * **Humans decide.** The AI is advisory; only an admin can approve or reject.
 * Runs on one Windows laptop (16 GB RAM, CPU only).
@@ -16,7 +16,7 @@ Full flow, endpoints and rules: [docs/HOW-IT-WORKS.md](docs/HOW-IT-WORKS.md).
 | Folder | What it is | Stack |
 |---|---|---|
 | `server/` | API, database, workflow, AI job queue, live updates, speech-to-text. Its AI is in `server/runtime/` | Python, FastAPI, SQLAlchemy + SQLite, llama.cpp, faster-whisper |
-| `web/` | Web portal for reviewers and admins: Command Center, Idea Explorer (with Excel import and template download), Review Queue, Galaxy + Fusion, Digital Twin, Boards, Execution + Impact | Next.js 16, React 19, Tailwind 4, TanStack Query, Recharts, Cytoscape.js |
+| `web/` | Web portal for reviewers and admins: Command Center, Idea Explorer (with Excel import and template download), Review Queue, Galaxy + Fusion, Digital Twin, Boards, Execution + Impact, AI Settings (admin) | Next.js 16, React 19, Tailwind 4, TanStack Query, Recharts, Cytoscape.js |
 | `desktop/` | Windows app for employees: capture ideas by text, voice or Excel (template download in the app); follow their status; build approved ideas with the coding agent. Its AI is in `desktop/runtime/` and ships inside the app | Electron 38, plain JS, llama.cpp |
 | `scripts/` | Install, run and deploy (below) | PowerShell |
 | `docs/` | `HOW-IT-WORKS.md` | |
@@ -29,6 +29,8 @@ Full flow, endpoints and rules: [docs/HOW-IT-WORKS.md](docs/HOW-IT-WORKS.md).
 | all-MiniLM-L6-v2 (Q8_0) | 25 MB | server, port 8092 | embeddings for duplicate search |
 | Whisper small.en (faster-whisper, int8) | 465 MB | inside the server process | speech-to-text |
 | Qwen2.5-Coder-3B-Instruct (Q4_K_M) | 2.1 GB | desktop app, port 18091 | coding agent; voice structuring when the server AI is busy |
+
+These are the defaults. On **AI Settings** an admin can give each server AI service (text model, embeddings, speech-to-text) its own provider instead: pick a preset or any OpenAI-compatible address, paste an API key, **Test connection** (it lists the provider's models), **Save**. A service set to a provider sends idea text, or voice recordings, to that provider. The built-in models are then not downloaded or started for that service. Claude is available through OpenRouter.
 
 Licences: Qwen3-4B, MiniLM and Whisper are Apache-2.0 or MIT. **Qwen2.5-Coder-3B is under the Qwen Research licence (not OSI open source; commercial use needs Alibaba's permission).** The GGUF models run on [llama.cpp](https://github.com/ggml-org/llama.cpp) (MIT) and Whisper on faster-whisper (MIT). Every file is checked against the SHA-256 in its folder's `manifest.json`. The AI ports listen on `127.0.0.1` only.
 
@@ -46,7 +48,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\start.ps1   # each time: API 
 * Sign-in is by email and password. The 9 demo people (6 employees, 2 reviewers, 1 admin) sign in with the password **`Adtech@2026`**, for example admin `nisha@nexus.demo`. They are not asked to change it. The test users and their password are listed in [`server/demo-users.json`](server/demo-users.json), which Nexus reads when it creates a new database; set `NEXUS_DEMO_PASSWORD` to override the password; anyone who reads this README knows the default, so change it for a real rollout.
 * Admins add people in the web portal under **Users & Access**: name, email, role (Employee, Reviewer or Admin). Nexus emails them a random temporary password; see [Accounts and sign-in](#accounts-and-sign-in).
 * A sign-in lasts 1 hour, then web and desktop ask to sign in again. Change it with `start.ps1 -SessionHours 8`.
-* The key that signs session tokens (JWT) is created on first start in `server/.secret`.
+* The key that signs session tokens (JWT) is created on first start in `server/.secret`. It also encrypts the API keys saved on AI Settings, so back it up together with the database (`server/nexus.db`).
 * `-ExecutionPolicy Bypass` is needed on PCs that only allow signed scripts.
 
 ## Accounts and sign-in

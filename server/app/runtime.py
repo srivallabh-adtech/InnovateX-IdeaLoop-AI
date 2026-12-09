@@ -42,6 +42,24 @@ state: dict = {"phase": "idle" if ENABLED else "disabled", "detail": "", "progre
                "chat": False, "embed": False, "error": None}
 _procs: dict[str, subprocess.Popen] = {}
 _lock = threading.Lock()
+# The AI services ("chat", "embed", "speech") set to the built-in models on AI Settings (aiconfig.py).
+# Only those are downloaded and started; all three until the saved settings are read.
+WANTED: set[str] = {"chat", "embed", "speech"}
+_started = False
+
+
+def set_wanted(services: set[str]) -> None:
+    """Called when the AI settings change: stop the models no service uses any more, start new ones."""
+    global WANTED
+    WANTED = set(services)
+    for kind in ("chat", "embed"):
+        if kind not in WANTED:
+            p = _procs.pop(kind, None)
+            if p and p.poll() is None:
+                p.terminate()
+            state[kind] = False
+    if _started and WANTED:
+        threading.Thread(target=boot, daemon=True, name="nexus-ai-runtime-boot").start()
 
 
 def url(kind: str) -> str:
@@ -160,15 +178,21 @@ def _start(kind: str, exe: Path, model: Path):
 
 
 def boot():
-    """Download what is missing, then start embed and chat servers. Safe to call more than once."""
+    """Download what is missing, then start the wanted servers. Safe to call more than once."""
     if not ENABLED or not _lock.acquire(blocking=False):
         return
     try:
         state["error"] = None
-        exe = ensure_llama()
-        _start("embed", exe, model_path("server-embed"))   # small: duplicate search works within seconds
-        _start("chat", exe, model_path("server-chat"))
-        speech_dir()                                       # Whisper files (no-op once present)
+        if not WANTED:
+            state.update(phase="unused", detail="No AI service uses the built-in models", progress=None)
+            return
+        exe = ensure_llama() if WANTED & {"chat", "embed"} else None
+        if "embed" in WANTED:
+            _start("embed", exe, model_path("server-embed"))   # small: duplicate search works within seconds
+        if "chat" in WANTED:
+            _start("chat", exe, model_path("server-chat"))
+        if "speech" in WANTED:
+            speech_dir()                                       # Whisper files (no-op once present)
         state.update(phase="ready", detail="Built-in AI ready", progress=None)
     except Exception as e:
         state.update(phase="error", error=f"{type(e).__name__}: {e}", progress=None)
@@ -177,7 +201,9 @@ def boot():
 
 
 def start_background():
+    global _started
     if ENABLED:
+        _started = True
         threading.Thread(target=_supervise, daemon=True, name="nexus-ai-runtime").start()
 
 

@@ -227,6 +227,16 @@ class Activity(Base):
     created_at: Mapped[datetime] = mapped_column(default=now)
 
 
+class Setting(Base):
+    """Settings an admin changes on the web portal (key "ai": the AI providers, see aiconfig.py).
+    API keys inside are encrypted with the server secret."""
+    __tablename__ = "settings"
+    key: Mapped[str] = mapped_column(String(40), primary_key=True)
+    value: Mapped[dict] = mapped_column(JSON, default=dict)
+    updated_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(default=now, onupdate=now)
+
+
 def init_db():
     Base.metadata.create_all(engine)
     _upgrade()
