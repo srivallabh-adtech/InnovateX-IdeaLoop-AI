@@ -168,8 +168,8 @@ def test_no_rule_fallback_when_ai_is_missing(monkeypatch):
     with pytest.raises(ai.AIUnavailable):
         fake_ai.REAL["embed"]("some idea text")
     assert not any(hasattr(ai, n) for n in ("rule_scores", "hash_embed", "recommendation_for", "_rule_suggestions"))
-    # only the built-in open-source models: no cloud provider or API key path exists
-    assert not any(hasattr(ai, n) for n in ("GROQ_KEY", "groq_json", "providers", "LLM_ORDER"))
+    # the built-in open-source models are the default; a provider is used only when an admin picks one
+    assert all(ai.aiconfig.is_local(svc) for svc in ai.aiconfig.SERVICES)
 
 
 def test_unavailable_ai_returns_503(c, monkeypatch):
@@ -282,6 +282,61 @@ def test_session_expires(c, monkeypatch):
             assert False, "expired socket should be closed"
         except WebSocketDisconnect as e:
             assert e.code == 4401
+
+
+@pytest.fixture
+def restore_ai_settings():
+    from app import aiconfig
+    yield
+    aiconfig._apply({})   # back to the built-in models for the other tests
+
+
+def test_ai_settings_admin_only_and_keys_never_leave_the_server(c, restore_ai_settings):
+    from sqlalchemy import select as _select
+    from app.models import SessionLocal, Setting
+    admin, reviewer = login(c, "nisha@nexus.demo"), login(c, "vikram@nexus.demo")
+    assert c.get("/api/admin/ai-settings", headers=reviewer).status_code == 403
+    assert c.put("/api/admin/ai-settings", headers=reviewer, json={"chat": {"provider": "openai"}}).status_code == 403
+    r = c.get("/api/admin/ai-settings", headers=admin).json()
+    assert r["services"]["chat"]["provider"] == "local" and {p["id"] for p in r["presets"]} >= {"openai", "gemini", "custom"}
+
+    key = "sk-test-0123456789abcd"
+    r = c.put("/api/admin/ai-settings", headers=admin, json={
+        "chat": {"provider": "openai", "model": "gpt-test", "api_key": key},
+        "embed": {"provider": "gemini", "model": "gemini-embedding-001", "api_key": "AIza-other-key-12345"}})
+    assert r.status_code == 200, r.text
+    chat = r.json()["services"]["chat"]
+    assert chat["base_url"] == "https://api.openai.com/v1" and chat["has_key"] and chat["key_hint"] == "…abcd"
+    assert key not in r.text and key not in c.get("/api/admin/ai-settings", headers=admin).text
+    with SessionLocal() as s:   # encrypted at rest
+        assert key not in str(s.scalars(_select(Setting)).first().value)
+    st = c.get("/api/ai/status").json()
+    assert st["providers"]["chat"] == "openai" and st["generation_model"] == "gpt-test"
+
+    # a key left out is kept for the same provider...
+    r = c.put("/api/admin/ai-settings", headers=admin, json={"chat": {"provider": "openai", "model": "gpt-test-2"}})
+    assert r.json()["services"]["chat"]["key_hint"] == "…abcd"
+    # ...but never handed to another provider
+    r = c.put("/api/admin/ai-settings", headers=admin, json={"chat": {"provider": "groq", "model": "llama"}})
+    assert r.status_code == 422 and "API key" in r.json()["detail"]
+    # a provider that cannot do the job, a bad address, a missing model
+    assert c.put("/api/admin/ai-settings", headers=admin, json={"embed": {"provider": "openrouter", "model": "x", "api_key": "k"}}).status_code == 422
+    assert c.put("/api/admin/ai-settings", headers=admin, json={"chat": {"provider": "custom", "base_url": "ftp://x", "model": "m"}}).status_code == 422
+    assert c.put("/api/admin/ai-settings", headers=admin, json={"chat": {"provider": "openai", "api_key": "k"}}).status_code == 422
+    # the built-in models cannot be chosen while this server has them switched off (as in these tests)
+    r = c.put("/api/admin/ai-settings", headers=admin, json={"speech": {"provider": "local"}})
+    assert r.status_code == 422 and "switched off" in r.json()["detail"]
+
+
+def test_ai_settings_test_button(c, monkeypatch, restore_ai_settings):
+    from app import ai
+    admin = login(c, "nisha@nexus.demo")
+    seen = {}
+    monkeypatch.setattr(ai, "check_provider", lambda svc, cfg: seen.update(svc=svc, cfg=cfg) or {"ok": True, "models": [], "detail": "fine"})
+    r = c.post("/api/admin/ai-settings/test", headers=admin, json={"service": "chat", "provider": "ollama", "model": ""})
+    assert r.status_code == 200 and seen["cfg"]["base_url"] == "http://localhost:11434/v1"   # a model is optional when testing
+    assert c.post("/api/admin/ai-settings/test", headers=admin, json={"service": "chat", "provider": "openai"}).status_code == 422   # no key
+    assert c.post("/api/admin/ai-settings/test", headers=login(c, "aarav@nexus.demo"), json={"service": "chat", "provider": "ollama"}).status_code == 403
 
 
 def test_session_length_is_configurable(monkeypatch):

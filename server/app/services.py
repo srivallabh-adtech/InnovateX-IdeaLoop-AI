@@ -348,9 +348,10 @@ RUNNERS = {"analyze": run_analyze, "fusion": run_fusion}
 
 
 def _wait_for_ai():
-    """While the built-in runtime is still downloading or loading, hold jobs instead of failing them."""
+    """While the built-in runtime is still downloading or loading, hold jobs instead of failing them
+    (only when the text model is the built-in one; a provider answers or fails straight away)."""
     rt = ai.runtime
-    while (not rt.ready("chat") and rt.ENABLED and not rt.state.get("error")
+    while (ai.aiconfig.is_local("chat") and not rt.ready("chat") and rt.ENABLED and not rt.state.get("error")
            and rt.state["phase"] in ("idle", "downloading", "loading", "restarting")):
         time.sleep(2)
 

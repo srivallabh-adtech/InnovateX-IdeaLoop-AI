@@ -11,7 +11,6 @@ import tempfile
 import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
-from pathlib import Path
 
 from fastapi import (Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile,
                      WebSocket, WebSocketDisconnect)
@@ -20,7 +19,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
-from . import ai, auth, intake, mailer, runtime, services as sv
+from . import ai, aiconfig, auth, intake, mailer, runtime, services as sv
 from .hub import hub
 from .models import (AuditLog, Comment, Idea, ImpactMetric, Job, Milestone, Relationship, Revision,
                      SessionLocal, Ticket, User, init_db)
@@ -32,7 +31,8 @@ SECRET = auth.SECRET
 @asynccontextmanager
 async def lifespan(_app):
     init_db()
-    runtime.start_background()   # built-in llama.cpp: downloads models on first run, then starts them
+    aiconfig.load()              # the AI providers chosen on AI Settings (default: the built-in models)
+    runtime.start_background()   # built-in llama.cpp, for the services that use it: downloads models once, then starts them
     fresh = seed_if_empty()
     ensure_credentials()   # seeded people without a password get the demo password (Adtech@2026 by default)
     hub.loop = asyncio.get_running_loop()
@@ -314,6 +314,23 @@ class ImportCommitIn(BaseModel):
     rows: list[IdeaIn] = Field(max_length=intake.MAX_ROWS)
 
 
+class AIServiceIn(BaseModel):
+    provider: str = Field(max_length=20)
+    base_url: str = Field(default="", max_length=300)
+    model: str = Field(default="", max_length=120)
+    api_key: str | None = Field(default=None, max_length=500)   # None: keep the saved key
+
+
+class AISettingsIn(BaseModel):
+    chat: AIServiceIn | None = None
+    embed: AIServiceIn | None = None
+    speech: AIServiceIn | None = None
+
+
+class AITestIn(AIServiceIn):
+    service: str = Field(pattern="^(chat|embed|speech)$")
+
+
 # ----------------------------------------------------------------- system
 @app.get("/api/health")
 def health():
@@ -323,6 +340,41 @@ def health():
 @app.get("/api/ai/status")
 def ai_status():
     return ai.ai_status()
+
+
+# ----------------------------------------------------------------- AI Settings (admin)
+@app.get("/api/admin/ai-settings")
+def get_ai_settings(u: User = Depends(admin_user)):
+    return aiconfig.public()
+
+
+@app.put("/api/admin/ai-settings")
+def put_ai_settings(body: AISettingsIn, req: Request, u: User = Depends(admin_user), s: Session = Depends(db)):
+    changes = {svc: getattr(body, svc).model_dump() for svc in aiconfig.SERVICES if getattr(body, svc)}
+    if not changes:
+        raise HTTPException(422, "Nothing to save")
+    try:
+        aiconfig.save(changes, u.id)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    names = {"chat": "text model", "embed": "embeddings", "speech": "speech-to-text"}
+    summary = "; ".join(f"{names[svc]} → {aiconfig.label(c['provider'])}" + (f" {c['model']}" if c["model"] else "")
+                        + (" (new API key)" if changes[svc].get("api_key") else "")
+                        for svc, c in ((svc, aiconfig.get(svc)) for svc in changes))
+    audit(s, "ai_settings_changed", u, "ai-settings", summary, _ip(req))   # never the key itself
+    sv.log(s, "settings", "AI settings: " + summary, None, u.name)
+    s.commit()
+    return aiconfig.public()
+
+
+@app.post("/api/admin/ai-settings/test")
+def test_ai_settings(body: AITestIn, u: User = Depends(admin_user)):
+    """Try settings before saving them. A key left out uses the saved one (same provider and address only)."""
+    try:
+        cfg = aiconfig.check(body.service, body.model_dump(exclude={"service"}), require_model=False)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    return ai.check_provider(body.service, cfg)
 
 
 def _session_payload(u: User) -> dict:
@@ -1004,11 +1056,11 @@ def _get_whisper():
 def _warm_whisper():
     """Load the speech model once the AI runtime is ready, so the first recording is fast too."""
     import time
-    while runtime.ENABLED and runtime.state["phase"] != "ready":
+    while runtime.ENABLED and aiconfig.is_local("speech") and runtime.state["phase"] != "ready":
         if runtime.state["phase"] == "error":
             return
         time.sleep(3)
-    if runtime.ENABLED:
+    if runtime.ENABLED and aiconfig.is_local("speech"):
         try:
             _get_whisper()
         except Exception:
@@ -1043,7 +1095,10 @@ async def transcribe(audio: UploadFile = File(...), department: str = Form(""),
         path = f.name
 
     def run():
-        segs, _info = _get_whisper().transcribe(_decode_audio(path), language="en", beam_size=5, vad_filter=True)
+        samples = _decode_audio(path)
+        if not aiconfig.is_local("speech"):   # the provider chosen on AI Settings
+            return ai.transcribe(samples)
+        segs, _info = _get_whisper().transcribe(samples, language="en", beam_size=5, vad_filter=True)
         return " ".join(sg.text.strip() for sg in segs).strip()
 
     try:
