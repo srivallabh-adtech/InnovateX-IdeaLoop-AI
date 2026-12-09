@@ -1,0 +1,208 @@
+"""SQLite persistence (SQLAlchemy 2.x). One local database; originals are never overwritten."""
+from __future__ import annotations
+
+import os
+from datetime import datetime, timezone
+
+from sqlalchemy import (JSON, Boolean, Float, ForeignKey, Integer, String, Text,
+                        create_engine, event)
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
+
+DB_PATH = os.environ.get("NEXUS_DB", os.path.join(os.path.dirname(__file__), "..", "nexus.db"))
+engine = create_engine(f"sqlite:///{os.path.abspath(DB_PATH)}",
+                       connect_args={"check_same_thread": False})
+
+
+@event.listens_for(engine, "connect")
+def _pragmas(conn, _):
+    cur = conn.cursor()
+    cur.execute("PRAGMA journal_mode=WAL")
+    cur.execute("PRAGMA foreign_keys=ON")
+    cur.close()
+
+
+SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
+
+
+def now() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class User(Base):
+    __tablename__ = "users"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(80))
+    email: Mapped[str] = mapped_column(String(120), unique=True)
+    role: Mapped[str] = mapped_column(String(20))  # employee | reviewer | admin
+    department: Mapped[str] = mapped_column(String(40), default="")
+    title: Mapped[str] = mapped_column(String(80), default="")
+
+
+class Idea(Base):
+    __tablename__ = "ideas"
+    id: Mapped[str] = mapped_column(String(20), primary_key=True)
+    title: Mapped[str] = mapped_column(String(200))
+    department: Mapped[str] = mapped_column(String(40))
+    description: Mapped[str] = mapped_column(Text)
+    expected_impact: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(20), default="Draft")
+    ai_status: Mapped[str] = mapped_column(String(20), default="idle")  # idle|queued|running|ready|stale|failed
+    author_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    source: Mapped[str] = mapped_column(String(20), default="web")  # web|desktop|voice|excel|fusion|seed
+    fusion_sources: Mapped[list] = mapped_column(JSON, default=list)
+    revision: Mapped[int] = mapped_column(Integer, default=1)
+    embedding: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    embedding_model: Mapped[str] = mapped_column(String(60), default="")
+    twin: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(default=now)
+    updated_at: Mapped[datetime] = mapped_column(default=now, onupdate=now)
+
+
+class Revision(Base):
+    __tablename__ = "revisions"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    idea_id: Mapped[str] = mapped_column(ForeignKey("ideas.id"))
+    number: Mapped[int] = mapped_column(Integer)
+    title: Mapped[str] = mapped_column(String(200))
+    description: Mapped[str] = mapped_column(Text)
+    expected_impact: Mapped[str] = mapped_column(Text)
+    note: Mapped[str] = mapped_column(String(300), default="")
+    author_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(default=now)
+
+
+class Evaluation(Base):
+    __tablename__ = "evaluations"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    idea_id: Mapped[str] = mapped_column(ForeignKey("ideas.id"))
+    revision: Mapped[int] = mapped_column(Integer)
+    scores: Mapped[list] = mapped_column(JSON)          # [{key,label,weight,score,rationale,llm_score,rule_score}]
+    weighted_total: Mapped[float] = mapped_column(Float)
+    summary: Mapped[str] = mapped_column(Text, default="")
+    recommendation: Mapped[str] = mapped_column(String(30), default="")
+    boardroom: Mapped[dict] = mapped_column(JSON, default=dict)
+    confidence: Mapped[float] = mapped_column(Float, default=0.0)
+    flags: Mapped[list] = mapped_column(JSON, default=list)
+    model: Mapped[str] = mapped_column(String(80))
+    latency_ms: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(default=now)
+
+
+class Suggestion(Base):
+    __tablename__ = "suggestions"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    idea_id: Mapped[str] = mapped_column(ForeignKey("ideas.id"))
+    revision: Mapped[int] = mapped_column(Integer)
+    data: Mapped[dict] = mapped_column(JSON)
+    model: Mapped[str] = mapped_column(String(80))
+    created_at: Mapped[datetime] = mapped_column(default=now)
+
+
+class Relationship(Base):
+    __tablename__ = "relationships"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    a_id: Mapped[str] = mapped_column(ForeignKey("ideas.id"))
+    b_id: Mapped[str] = mapped_column(ForeignKey("ideas.id"))
+    kind: Mapped[str] = mapped_column(String(30))  # duplicate|complementary|shared_problem|dependency|conflict|fusion
+    similarity: Mapped[float] = mapped_column(Float)
+    explanation: Mapped[str] = mapped_column(Text, default="")
+    shared: Mapped[list] = mapped_column(JSON, default=list)
+    state: Mapped[str] = mapped_column(String(20), default="suggested")  # suggested|linked|dismissed
+    created_at: Mapped[datetime] = mapped_column(default=now)
+
+
+class Comment(Base):
+    __tablename__ = "comments"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    idea_id: Mapped[str] = mapped_column(ForeignKey("ideas.id"))
+    author_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    body: Mapped[str] = mapped_column(Text)
+    kind: Mapped[str] = mapped_column(String(20), default="comment")  # comment|decision|system|agent
+    created_at: Mapped[datetime] = mapped_column(default=now)
+
+
+class StatusChange(Base):
+    __tablename__ = "status_history"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    idea_id: Mapped[str] = mapped_column(ForeignKey("ideas.id"))
+    from_status: Mapped[str] = mapped_column(String(20))
+    to_status: Mapped[str] = mapped_column(String(20))
+    actor_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    reason: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(default=now)
+
+
+class Job(Base):
+    __tablename__ = "jobs"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(20))  # analyze|fusion
+    idea_id: Mapped[str | None] = mapped_column(String(20))
+    payload: Mapped[dict] = mapped_column(JSON, default=dict)
+    status: Mapped[str] = mapped_column(String(20), default="queued")
+    step: Mapped[str] = mapped_column(String(60), default="")
+    progress: Mapped[int] = mapped_column(Integer, default=0)
+    result: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    error: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(default=now)
+    finished_at: Mapped[datetime | None] = mapped_column(nullable=True)
+
+
+class Ticket(Base):
+    """Azure-Boards style work item, created when an admin approves an idea."""
+    __tablename__ = "tickets"
+    id: Mapped[int] = mapped_column(primary_key=True)  # shown as NX-<id>
+    idea_id: Mapped[str] = mapped_column(ForeignKey("ideas.id"), unique=True)
+    state: Mapped[str] = mapped_column(String(20), default="New")  # New|Active|Resolved|Closed
+    priority: Mapped[int] = mapped_column(Integer, default=2)  # 1 (high) .. 4
+    assignee_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    area: Mapped[str] = mapped_column(String(40), default="")
+    tags: Mapped[list] = mapped_column(JSON, default=list)
+    repo_path: Mapped[str] = mapped_column(String(300), default="")
+    agent_state: Mapped[str] = mapped_column(String(20), default="idle")  # idle|running|done|failed
+    created_at: Mapped[datetime] = mapped_column(default=now)
+    updated_at: Mapped[datetime] = mapped_column(default=now, onupdate=now)
+
+
+class Milestone(Base):
+    __tablename__ = "milestones"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    idea_id: Mapped[str] = mapped_column(ForeignKey("ideas.id"))
+    title: Mapped[str] = mapped_column(String(200))
+    owner_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    due_date: Mapped[str] = mapped_column(String(10), default="")
+    status: Mapped[str] = mapped_column(String(20), default="todo")  # todo|doing|done
+    order: Mapped[int] = mapped_column(Integer, default=0)
+    updated_at: Mapped[datetime] = mapped_column(default=now, onupdate=now)
+
+
+class ImpactMetric(Base):
+    __tablename__ = "impact_metrics"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    idea_id: Mapped[str] = mapped_column(ForeignKey("ideas.id"))
+    name: Mapped[str] = mapped_column(String(120))
+    unit: Mapped[str] = mapped_column(String(30))
+    period: Mapped[str] = mapped_column(String(30))
+    baseline: Mapped[float] = mapped_column(Float, default=0)
+    planned: Mapped[float] = mapped_column(Float, default=0)
+    realized: Mapped[float | None] = mapped_column(Float, nullable=True)
+    realized_simulated: Mapped[bool] = mapped_column(Boolean, default=True)
+    value_per_unit: Mapped[float] = mapped_column(Float, default=0)  # $ per unit, for business value rollup
+    updated_at: Mapped[datetime] = mapped_column(default=now, onupdate=now)
+
+
+class Activity(Base):
+    __tablename__ = "activity"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(String(30))
+    idea_id: Mapped[str | None] = mapped_column(String(20))
+    actor: Mapped[str] = mapped_column(String(80), default="system")
+    text: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(default=now)
+
+
+def init_db():
+    Base.metadata.create_all(engine)

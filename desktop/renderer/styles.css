@@ -1,0 +1,90 @@
+:root{--bg:#03060c;--p1:#0e1729;--p2:#070c16;--line:#16223a;--line2:#22314f;--hud:#22d3ee;--ok:#34d399;--warn:#fbbf24;--bad:#f87171;--vio:#a78bfa;--tx:#dbe7f5;--mut:#7c8aa0}
+*{box-sizing:border-box}html,body{height:100%;margin:0}
+body{background:radial-gradient(900px 500px at 80% -10%,#22d3ee18,transparent 60%),linear-gradient(#22d3ee08 1px,transparent 1px) 0 0/40px 40px,linear-gradient(90deg,#22d3ee08 1px,transparent 1px) 0 0/40px 40px,var(--bg);color:var(--tx);font:14px/1.45 "Segoe UI Variable","Segoe UI",system-ui,sans-serif;overflow:hidden}
+.hidden{display:none!important}.muted{color:var(--mut)}.tiny{font-size:11.5px}.hud{color:var(--hud)}.warn{color:var(--warn)}.bad{color:var(--bad)}.ok{color:var(--ok)}
+.hud-title{font:11px/1 "Cascadia Code",Consolas,monospace;letter-spacing:.18em;text-transform:uppercase;color:#22d3eed9;margin-bottom:8px}
+.panel{background:linear-gradient(180deg,#0e1729d9,#070c16e6);border:1px solid #22d3ee24;border-radius:14px;box-shadow:0 12px 40px -18px #22d3ee40;position:relative}
+.corners:before,.corners:after{content:"";position:absolute;width:14px;height:14px;border:solid #22d3eeb0}.corners:before{top:-1px;left:-1px;border-width:2px 0 0 2px;border-top-left-radius:14px}.corners:after{bottom:-1px;right:-1px;border-width:0 2px 2px 0;border-bottom-right-radius:14px}
+.pad{padding:16px}.center{text-align:center}.row{display:flex;align-items:center}.gap{gap:8px}.end{justify-content:flex-end}.between{justify-content:space-between}.stack{display:flex;flex-direction:column;gap:12px}
+input,textarea,select{width:100%;background:#03060cb3;border:1px solid var(--line2);border-radius:10px;padding:8px 11px;color:#e6f0fb;font:inherit;outline:none;margin-top:4px}
+input[type=checkbox]{width:auto;margin:0}
+input:focus,textarea:focus{border-color:var(--hud);box-shadow:0 0 0 3px #22d3ee26}
+label{display:block;font-size:12px;color:var(--mut);margin-top:10px}
+.btn{background:#22d3ee26;color:var(--hud);border:1px solid #22d3ee66;border-radius:10px;padding:8px 14px;font:600 13px "Segoe UI",sans-serif;cursor:pointer;transition:.15s}
+.btn:hover{background:#22d3ee40;box-shadow:0 0 20px -4px #22d3ee99}.btn:disabled{opacity:.4;cursor:not-allowed}
+.btn.ghost{background:transparent;color:#cbd5e1;border-color:var(--line2)}.btn.ghost:hover{color:var(--hud);border-color:#22d3ee80}
+.btn.danger{background:#f871711a;color:var(--bad);border-color:#f8717166}.btn.ok{background:#34d39926;color:var(--ok);border-color:#34d39966}
+.screen{height:100vh}
+#login{display:grid;place-items:center}
+.login-card{width:440px;padding:26px}
+.server-row{display:flex;gap:8px;align-items:stretch;margin-top:4px}
+.server-row input{margin-top:0;flex:1}
+.server-row .btn{flex:none}
+.logo{display:flex;gap:12px;align-items:center;margin-bottom:18px}.logo b{display:block;letter-spacing:.3em;font-size:20px;color:#fff;text-shadow:0 0 18px #22d3ee8c}.logo small{color:var(--mut);letter-spacing:.2em;font-size:10px}
+.logo.small b{font-size:15px}.orb{width:34px;height:34px;border-radius:50%;border:2px dashed #22d3ee99;animation:spin 14s linear infinite;box-shadow:0 0 30px -6px var(--hud) inset}
+@keyframes spin{to{transform:rotate(360deg)}}
+.personas{margin-top:14px;display:grid;gap:6px;max-height:360px;overflow:auto}
+.persona{display:flex;gap:10px;align-items:center;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:#070c1699;cursor:pointer;text-align:left;color:var(--tx);font:inherit}
+.persona:hover{border-color:#22d3ee80;background:#22d3ee0d}
+.avatar{width:28px;height:28px;border-radius:50%;display:grid;place-items:center;font:600 10px sans-serif;color:#fff;flex-shrink:0}
+#app{display:flex}
+aside{width:220px;border-right:1px solid #22d3ee1a;background:#03060cb3;display:flex;flex-direction:column;padding:18px 12px}
+nav{display:flex;flex-direction:column;gap:3px;flex:1}
+nav button{all:unset;cursor:pointer;padding:9px 12px;border-radius:9px;color:#94a3b8;display:flex;justify-content:space-between;align-items:center}
+nav button:hover{background:var(--p1);color:#fff}nav button.active{background:#22d3ee1a;color:var(--hud);box-shadow:inset 2px 0 0 var(--hud)}
+.pill{background:var(--hud);color:#000;border-radius:99px;font-size:10px;padding:1px 6px;font-weight:700}
+.status{border:1px solid var(--line);border-radius:12px;padding:10px;font-size:11px;display:grid;gap:5px;margin-bottom:10px}.status div{display:flex;justify-content:space-between;gap:6px}.status span:first-child{color:var(--mut)}.status span:last-child{max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.me{display:flex;gap:9px;align-items:center;border-top:1px solid var(--line);padding-top:10px}.me>div:nth-child(2){flex:1;min-width:0;font-size:13px}#logout{all:unset;cursor:pointer;color:var(--mut)}#logout:hover{color:var(--hud)}
+main{flex:1;overflow:auto;padding:22px 26px}
+header h1{margin:0;font-size:22px;color:#fff}header p{margin:4px 0 16px}
+.grid2{display:grid;grid-template-columns:1fr 300px;gap:16px}
+.mic{all:unset;box-sizing:border-box;cursor:pointer;display:inline-flex;align-items:center;gap:8px;padding:8px 14px;border-radius:10px;border:1px solid #a78bfa80;background:#a78bfa1a;color:var(--vio);font:600 13px "Segoe UI",sans-serif;line-height:normal}
+.mic:hover{background:#a78bfa2e}
+.mic-dot{width:12px;height:12px;border-radius:50%;background:var(--vio)}
+.mic.rec{border-color:var(--bad);color:var(--bad);background:#f871711a}.mic.rec .mic-dot{background:var(--bad);animation:pulse 1s infinite}
+@keyframes pulse{50%{opacity:.3;transform:scale(1.4)}}
+.transcript{margin-top:10px;padding:10px;border-radius:10px;border:1px dashed #a78bfa66;color:#cbd5e1;font-style:italic;font-size:13px}
+.ring{width:110px;height:110px;margin:6px auto;border-radius:50%;display:grid;place-items:center;background:conic-gradient(var(--c,#64748b) calc(var(--v,0)*1%),#16223a 0);transition:.4s}
+.ring span{width:88px;height:88px;border-radius:50%;background:#070c16;display:grid;place-items:center;font:600 28px "Cascadia Code",Consolas,monospace;color:var(--c,#64748b)}
+.dup{display:block;padding:8px;border:1px solid #fbbf2450;background:#fbbf240d;border-radius:9px;margin-bottom:6px;color:#fff;text-decoration:none}
+.dup b{color:var(--warn);font-size:11px}
+.list{display:flex;flex-direction:column;gap:8px;overflow:auto;max-height:calc(100vh - 150px);padding-right:4px}
+.card{padding:12px;border:1px solid var(--line);border-radius:12px;background:#0a1120;cursor:pointer;transition:.15s}
+.card:hover,.card.sel{border-color:#22d3ee80;background:#22d3ee0a}
+.card .t{color:#fff;font-weight:600;margin:3px 0}
+.chip{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--line2);border-radius:99px;padding:1px 8px;font-size:11px;color:#cbd5e1}
+.s-Submitted{color:#7dd3fc;border-color:#7dd3fc66}.s-Under-Review{color:var(--hud)}.s-Approved{color:var(--ok);border-color:#34d39966}.s-Needs-Revision{color:var(--warn);border-color:#fbbf2466}.s-Rejected{color:var(--bad)}.s-In-Progress{color:var(--vio);border-color:#a78bfa66}.s-Implemented{color:#6ee7b7}.s-Parked{color:#94a3b8}
+.grid-mine{display:grid;grid-template-columns:340px 1fr;gap:16px}.detail{max-height:calc(100vh - 150px);overflow:auto}
+.crit{margin:6px 0;padding:8px;border:1px solid var(--line);border-radius:9px}.bar{height:4px;background:#16223a;border-radius:4px;margin-top:5px;overflow:hidden}.bar i{display:block;height:100%;background:var(--hud)}
+.comment{border:1px solid var(--line);border-radius:9px;padding:8px;margin:6px 0;font-size:13px}.comment.decision{border-color:#22d3ee55;background:#22d3ee0a}.comment.agent{border-color:#a78bfa55;background:#a78bfa0a}
+.grid-agent{display:grid;grid-template-columns:320px 1fr;gap:16px}
+.console-wrap{display:flex;flex-direction:column;height:calc(100vh - 150px)}
+.console{flex:1;overflow:auto;margin-top:12px;background:#02040a;border:1px solid var(--line);border-radius:10px;padding:10px;font:12px/1.5 "Cascadia Code",Consolas,monospace}
+.console .l{white-space:pre-wrap;word-break:break-word;margin:2px 0}.console .think{color:#94a3b8}.console .act{color:var(--hud)}.console .obs{color:#64748b}.console .file{color:var(--ok)}.console .err{color:var(--bad)}.console .ms{color:var(--vio)}.console .out{color:#cbd5e1}
+.approve{border:1px solid var(--warn);background:#fbbf2414;border-radius:9px;padding:8px;margin:6px 0;font-family:inherit}.approve code{color:#fff}
+.plan{margin-top:10px;border:1px solid #a78bfa44;background:#a78bfa0a;border-radius:10px;padding:10px;font-size:12.5px}
+.plan .m{display:flex;gap:6px;align-items:center}.plan .m.done{color:var(--ok)}.plan .m.doing{color:var(--vio)}
+table{width:100%;border-collapse:collapse;font-size:12.5px}td,th{border-bottom:1px solid var(--line);padding:5px;text-align:left}
+#toasts{position:fixed;right:16px;bottom:16px;display:flex;flex-direction:column;gap:8px;z-index:9;width:320px}
+.toast{padding:11px 14px;border-radius:12px;background:#070c16f2;border:1px solid #22d3ee66;box-shadow:0 10px 40px #000;animation:in .25s}
+.toast b{color:#fff;display:block}@keyframes in{from{transform:translateY(10px);opacity:0}}
+::-webkit-scrollbar{width:8px}::-webkit-scrollbar-thumb{background:#22314f;border-radius:8px}
+
+.lai-bar { height: 4px; border-radius: 3px; background: #0b1424; overflow: hidden; margin-top: 2px; }
+.lai-bar i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #22d3ee, #8b5cf6); transition: width .4s; }
+#agent-ai { background: #070c16; color: #cbd5e1; border: 1px solid #1e293b; border-radius: 6px; padding: 2px 6px; font-size: 11px; }
+
+/* capture form: toolbar, fields with inline messages, actions */
+.toolbar{flex-wrap:wrap;margin-bottom:4px}
+.toolbar .btn,.toolbar .mic{height:36px}
+.grid2{align-items:start}
+.field{margin-top:12px}
+.field label{margin-top:0;display:block}
+.field .req,.actions .req{color:var(--bad)}
+.field-msg{display:flex;justify-content:space-between;gap:12px;font-size:11px;line-height:15px;min-height:15px;margin-top:4px;color:var(--mut)}
+.field-msg .count{flex:none;font-variant-numeric:tabular-nums}
+.field-msg .count.near{color:var(--warn)}
+.field.invalid input,.field.invalid textarea{border-color:var(--bad);box-shadow:0 0 0 3px #f8717120}
+.field.invalid .msg{color:var(--bad)}
+.actions{margin-top:16px;padding-top:14px;border-top:1px solid var(--line)}
+textarea{resize:vertical;min-height:110px}

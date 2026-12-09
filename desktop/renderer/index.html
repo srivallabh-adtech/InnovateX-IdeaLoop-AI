@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src http: https: ws: wss:; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; media-src 'self' blob:" />
+  <title>Nexus Desktop</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- connect / persona -->
+  <section id="login" class="screen">
+    <div class="login-card panel corners">
+      <div class="logo"><div class="orb"></div><div><b>NEXUS</b><small>DESKTOP · IDEALOOP AI</small></div></div>
+      <label for="server">Nexus server (API address)</label>
+      <div class="server-row"><input id="server" placeholder="http://localhost:8000" /><button id="connect" class="btn">Connect</button></div>
+      <div id="personas" class="personas"></div>
+      <p id="login-note" class="warn tiny"></p>
+      <p class="muted tiny">Fictional demo personas. Your company SSO would plug in here.</p>
+    </div>
+  </section>
+
+  <section id="app" class="screen hidden">
+    <aside>
+      <div class="logo small"><div class="orb"></div><div><b>NEXUS</b><small>DESKTOP</small></div></div>
+      <nav>
+        <button data-tab="capture" class="active">✦ Capture idea</button>
+        <button data-tab="mine">◎ My ideas <span id="mine-badge" class="pill hidden"></span></button>
+        <button data-tab="agent">⚙ Implement <span id="agent-badge" class="pill hidden"></span></button>
+      </nav>
+      <div class="status">
+        <div><span>Server</span><span id="srv-state" class="bad">offline</span></div>
+        <div><span>Server AI</span><span id="ai-state">-</span></div>
+        <div><span>Built-in AI</span><span id="agent-model">-</span></div>
+        <div id="lai-bar" class="lai-bar hidden"><i></i></div>
+      </div>
+      <div class="me"><div id="me-avatar" class="avatar"></div><div><div id="me-name"></div><div id="me-role" class="tiny hud"></div><div id="me-session" class="tiny muted"></div></div><button id="logout" title="Switch user">⎋</button></div>
+    </aside>
+
+    <main>
+      <!-- CAPTURE -->
+      <div id="tab-capture" class="tab">
+        <header><h1>Capture an idea</h1><p class="muted">Speak it, type it, or drop a spreadsheet. Nexus checks for duplicates while you type and scores it in seconds.</p></header>
+        <div class="grid2">
+          <div class="panel pad">
+            <div class="row gap toolbar">
+              <button id="mic" class="mic" title="Hold to talk / click to toggle"><span class="mic-dot"></span><span id="mic-label">Speak your idea</span></button>
+              <button id="excel" class="btn ghost">⇪ Import Excel / CSV</button><button id="excel-template" class="btn ghost" title="An Excel file that checks every rule while you type">⤓ Download template</button>
+            </div>
+            <div id="transcript" class="transcript hidden"></div>
+            <div class="field" data-f="title"><label for="f-title">Title <span class="req">*</span></label><input id="f-title" maxlength="200" placeholder="A short name for the idea" /><div class="field-msg"><span class="msg"></span><span class="count"></span></div></div>
+            <div class="field" data-f="department"><label for="f-dept">Department</label><input id="f-dept" maxlength="40" placeholder="Empty = your own department" /><div class="field-msg"><span class="msg"></span><span class="count"></span></div></div>
+            <div class="field" data-f="description"><label for="f-desc">Description <span class="req">*</span></label><textarea id="f-desc" rows="6" maxlength="5000" placeholder="What problem, for whom, and what would you build?"></textarea><div class="field-msg"><span class="msg"></span><span class="count"></span></div></div>
+            <div class="field" data-f="expected_impact"><label for="f-impact">Expected impact</label><input id="f-impact" maxlength="1000" placeholder="Quantify: hours saved, % faster, incidents avoided..." /><div class="field-msg"><span class="msg"></span><span class="count"></span></div></div>
+            <div class="row end gap actions"><span class="tiny muted" style="margin-right:auto"><span class="req">*</span> required · Ctrl+Enter submits</span><button id="save-draft" class="btn ghost">Save draft</button><button id="submit" class="btn">Submit + analyze ⏎</button></div>
+          </div>
+          <div class="stack">
+            <div class="panel pad center"><div class="hud-title">Live pre-score</div><div id="ring" class="ring"><span>--</span></div><div id="vague" class="warn tiny hidden">Too vague: add who, what and a measurable outcome</div><div id="score-note" class="tiny muted">AI first pass after you pause typing · full evaluation after submit</div></div>
+            <div class="panel pad"><div class="hud-title">Possible duplicates</div><div id="dups" class="tiny muted">Start typing…</div></div>
+            <div id="result" class="panel pad hidden"></div>
+          </div>
+        </div>
+        <div id="import-panel" class="panel pad hidden"></div>
+      </div>
+
+      <!-- MY IDEAS -->
+      <div id="tab-mine" class="tab hidden">
+        <header><h1>My ideas</h1><p class="muted">Live status from reviewers and admins. You'll get a notification the moment anything changes.</p></header>
+        <div class="grid-mine"><div id="mine-list" class="list"></div><div id="mine-detail" class="panel pad detail"><p class="muted">Select an idea.</p></div></div>
+      </div>
+
+      <!-- AGENT -->
+      <div id="tab-agent" class="tab hidden">
+        <header><h1>Implement approved ideas</h1><p class="muted">Approved ideas assigned to you. Pick a workspace folder and the Nexus agent plans, writes code, runs tests and updates the board as it goes.</p></header>
+        <div class="grid-agent">
+          <div id="tickets" class="list"></div>
+          <div class="panel pad console-wrap">
+            <div class="row between"><div><div class="hud-title" id="agent-title">No ticket selected</div><div class="tiny muted" id="agent-ws"></div></div>
+              <div class="row gap"><label class="tiny row gap"><input type="checkbox" id="autorun" /> auto-run commands</label><button id="agent-folder" class="btn ghost" disabled>Choose folder</button><button id="agent-start" class="btn" disabled>▶ Start agent</button><button id="agent-stop" class="btn danger hidden">■ Stop</button></div></div>
+            <div class="row between tiny muted" style="margin-top:8px"><span id="lai-note"></span>
+              <label class="row gap">Agent model <select id="agent-ai"><option value="builtin">Built-in (on this PC, offline)</option><option value="server">Nexus server (Qwen3-4B on the server)</option></select></label></div>
+            <div id="plan" class="plan hidden"></div>
+            <div id="console" class="console"></div>
+          </div>
+        </div>
+      </div>
+    </main>
+  </section>
+  <div id="toasts"></div>
+  <script src="app.js"></script>
+</body>
+</html>

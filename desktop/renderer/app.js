@@ -1,0 +1,473 @@
+// Nexus Desktop renderer - vanilla JS for instant startup.
+const $ = (s) => document.querySelector(s);
+const $$ = (s) => [...document.querySelectorAll(s)];
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const S = { server: "", token: "", user: null, ws: null, mine: [], tickets: [], sel: null, ticket: null, workspace: {}, running: {} };
+
+// ------------------------------------------------------------------ api
+async function api(path, { method, body, form } = {}) {
+  const headers = {};
+  if (S.token) headers.Authorization = `Bearer ${S.token}`;
+  if (body !== undefined) headers["Content-Type"] = "application/json";
+  const r = await fetch(`${S.server}/api${path}`, { method: method || (body !== undefined || form ? "POST" : "GET"), headers, body: form || (body !== undefined ? JSON.stringify(body) : undefined) });
+  if (!r.ok) {
+    let m = r.statusText, detail = null;
+    try { const j = await r.json(); detail = j.detail; m = typeof j.detail === "string" ? j.detail : JSON.stringify(j.detail); } catch {}
+    if (r.status === 401 && S.user) await endSession(/expired/i.test(m));
+    throw Object.assign(new Error(m), { status: r.status, detail });
+  }
+  return r.json();
+}
+function toast(title, body = "", tone = "hud") {
+  const el = document.createElement("div");
+  el.className = "toast"; el.style.borderColor = { hud: "#22d3ee66", ok: "#34d39966", bad: "#f8717166", warn: "#fbbf2466" }[tone];
+  el.innerHTML = `<b>${esc(title)}</b><span class="tiny muted">${esc(body)}</span>`;
+  $("#toasts").append(el); setTimeout(() => el.remove(), 5200);
+}
+const avatar = (name) => {
+  const hue = [...(name || "?")].reduce((a, c) => a + c.charCodeAt(0), 0) % 360;
+  const init = (name || "?").split(" ").slice(-2).map((x) => x[0]).join("");
+  return `<div class="avatar" style="background:linear-gradient(135deg,hsl(${hue} 70% 45%),hsl(${(hue + 40) % 360} 70% 35%))">${esc(init)}</div>`;
+};
+const tone = (s) => (s == null ? "#64748b" : s >= 70 ? "#34d399" : s >= 50 ? "#22d3ee" : s >= 35 ? "#fbbf24" : "#f87171");
+const chip = (status) => `<span class="chip s-${status.replace(/ /g, "-")}">● ${esc(status)}</span>`;
+
+// ------------------------------------------------------------------ login
+// Sign out locally (token removed) and show the sign-in screen; `expired` explains why.
+async function endSession(expired) {
+  S.user = null; S.token = "";
+  await window.nexus.setSettings({ token: null, user: null, expires_at: null });
+  if (expired) localStorage.setItem("nexus.expired", "1");
+  location.reload();
+}
+async function boot() {
+  const st = await window.nexus.getSettings();
+  $("#server").value = st.server || "http://localhost:8000";
+  if (localStorage.getItem("nexus.expired")) {
+    localStorage.removeItem("nexus.expired");
+    $("#login-note").textContent = "Your session expired. Please sign in again.";
+  }
+  if (st.token && st.user) {
+    S.server = st.server; S.token = st.token; S.user = st.user;
+    try { const me = await api("/me"); S.expiresAt = me.expires_at; return enter(); }
+    catch { S.user = null; S.token = ""; }
+  }
+  connect();
+}
+async function connect() {
+  S.server = $("#server").value.trim().replace(/\/$/, "");
+  $("#personas").innerHTML = `<p class="muted tiny">Connecting…</p>`;
+  try {
+    // The web portal (port 3000) forwards /api/* to the API, so /users answers there too, but it does not
+    // forward the live-update socket. Check the socket first so a wrong address fails here, not silently later.
+    if (!(await socketReachable(S.server))) {
+      const u = new URL(S.server);
+      const hint = u.port === "3000" ? ` Port 3000 is the web portal; the desktop app needs the API, for example ${u.protocol}//${u.hostname}:8000.` : "";
+      $("#personas").innerHTML = `<p class="bad tiny">Cannot reach the Nexus API at ${esc(S.server)}: no live-update connection (/ws).${esc(hint)}</p>`;
+      if (u.port === "3000") {   // offer (never apply silently) the API address on the same machine
+        const api = `${u.protocol}//${u.hostname}:8000`;
+        if (await socketReachable(api)) {
+          $("#personas").insertAdjacentHTML("beforeend", `<button class="btn ghost" id="use-api">Use ${esc(api)}</button>`);
+          $("#use-api").onclick = () => { $("#server").value = api; connect(); };
+        }
+      }
+      return;
+    }
+    const users = await api("/users");
+    $("#personas").innerHTML = users.map((u) => `<button class="persona" data-email="${esc(u.email)}">${avatar(u.name)}<div><div>${esc(u.name)}</div><div class="tiny muted">${esc(u.title)} · ${esc(u.role)}</div></div></button>`).join("");
+    $$(".persona").forEach((b) => (b.onclick = () => login(b.dataset.email)));
+  } catch (e) { $("#personas").innerHTML = `<p class="bad tiny">Cannot reach ${esc(S.server)}: ${esc(e.message)}</p>`; }
+}
+function socketReachable(server, ms = 4000) {
+  return new Promise((resolve) => {
+    let ws;
+    const done = (ok) => { clearTimeout(t); try { ws && ws.close(); } catch {} resolve(ok); };
+    const t = setTimeout(() => done(false), ms);
+    try { ws = new WebSocket(server.replace(/^http/, "ws") + "/ws"); } catch { return done(false); }
+    ws.onopen = () => done(true);
+    ws.onerror = () => done(false);
+  });
+}
+async function login(email) {
+  const r = await api("/auth/login", { body: { email } });
+  S.token = r.token; S.user = r.user; S.expiresAt = r.expires_at;
+  await window.nexus.setSettings({ server: S.server, token: S.token, user: S.user, expires_at: r.expires_at });
+  enter();
+}
+function enter() {
+  $("#login").classList.add("hidden"); $("#app").classList.remove("hidden");
+  $("#me-name").textContent = S.user.name; $("#me-role").textContent = S.user.role.toUpperCase();
+  $("#me-avatar").outerHTML = avatar(S.user.name).replace('class="avatar"', 'id="me-avatar" class="avatar"');
+  $("#f-dept").value = S.user.department || "";
+  openSocket(); refreshAll(); aiStatus(); setInterval(aiStatus, 30000); loadRules();
+  // sign out exactly when the server-side session ends, even if the app is idle
+  const at = Date.parse(S.expiresAt || "");
+  if (!Number.isNaN(at)) {
+    $("#me-session").textContent = `session until ${new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
+    const ms = at - Date.now();
+    if (ms <= 0) endSession(true); else if (ms < 2 ** 31 - 1) setTimeout(() => endSession(true), ms);
+  }
+}
+$("#connect").onclick = connect;
+$("#logout").onclick = async () => { await window.nexus.setSettings({ token: null, user: null }); location.reload(); };
+
+async function aiStatus() {
+  try {
+    const a = await api("/ai/status");
+    $("#ai-state").textContent = a.generation_model ? a.generation_model.replace(/\.gguf.*$/i, "") : "starting…"; $("#ai-state").title = a.mode;
+    S.serverAgent = a.generation_model ? a.generation_model.replace(/\.gguf$/i, "") : null;
+  } catch {}
+}
+
+// ------------------------------------------------------------------ built-in AI (llama.cpp on this PC)
+function showLocalAI(st) {
+  S.lai = st;
+  const useServer = $("#agent-ai").value === "server";
+  const txt = useServer ? (S.serverAgent ? "server: " + S.serverAgent : "server AI")
+    : st.ready ? "ready" : st.phase === "downloading" ? `downloading ${st.progress ?? 0}%`
+    : st.phase === "loading" ? "loading…" : st.phase === "error" ? "error" : "starting…";
+  $("#agent-model").textContent = txt;
+  $("#agent-model").className = !useServer && st.phase === "error" ? "bad" : !useServer && st.ready ? "ok" : "";
+  $("#agent-model").title = st.error || st.detail || st.model;
+  const downloading = !useServer && st.phase === "downloading";
+  $("#lai-bar").classList.toggle("hidden", !downloading);
+  $("#lai-bar i").style.width = `${st.progress || 0}%`;
+  $("#lai-note").textContent = useServer ? "Agent uses the Nexus server's AI." :
+    st.ready ? `Built-in AI ready: ${st.model}. Works offline.` :
+    downloading ? `First-run setup: downloading ${st.model} (${st.detail}) ${st.progress ?? 0}%. One time only, then fully offline.` :
+    st.phase === "error" ? `Built-in AI problem: ${st.error}` : `Starting ${st.model}…`;
+}
+window.nexus.localai.onState(showLocalAI);
+(async () => {
+  const st = await window.nexus.getSettings();
+  $("#agent-ai").value = st.agentAI === "server" ? "server" : "builtin";
+  showLocalAI(await window.nexus.localai.state());
+})();
+$("#agent-ai").onchange = async () => {
+  await window.nexus.setSettings({ agentAI: $("#agent-ai").value });
+  if ($("#agent-ai").value === "builtin") window.nexus.localai.boot();
+  showLocalAI(await window.nexus.localai.state());
+};
+
+// ------------------------------------------------------------------ realtime
+function openSocket() {
+  const url = S.server.replace(/^http/, "ws") + `/ws?token=${encodeURIComponent(S.token)}`;
+  const ws = new WebSocket(url); S.ws = ws;
+  ws.onopen = () => { $("#srv-state").textContent = "live"; $("#srv-state").className = "ok"; };
+  ws.onclose = (ev) => {
+    if (ev.code === 4401) { endSession(true); return; }   // server: session expired
+    $("#srv-state").textContent = "reconnecting"; $("#srv-state").className = "bad"; setTimeout(openSocket, 2000); };
+  ws.onmessage = (m) => {
+    const e = JSON.parse(m.data);
+    const mineIds = new Set(S.mine.map((i) => i.id));
+    if (e.event === "idea_status" && (e.to_user === S.user.id || mineIds.has(e.idea_id))) {
+      const msg = e.status === "Approved" ? "Approved! It's on the board. Open Implement to start the agent." : e.reason || `by ${e.by}`;
+      window.nexus.notify(`${e.idea_id} → ${e.status}`, msg); toast(`${e.idea_id} → ${e.status}`, msg, e.status === "Approved" ? "ok" : e.status === "Rejected" ? "bad" : "hud");
+    }
+    if (e.event === "idea_analyzed" && e.to_user === S.user.id) toast(`AI scored ${e.idea_id}: ${e.score}/100`, `Recommendation: ${e.recommendation}`);
+    if (e.event === "comment" && e.to_user === S.user.id && e.by !== S.user.name) { window.nexus.notify(`New comment on ${e.idea_id}`, `${e.by}: ${e.body}`); toast(`${e.by} commented on ${e.idea_id}`, e.body); }
+    if (["idea_status", "idea_analyzed", "comment", "ticket", "milestone", "job"].includes(e.event)) debounceRefresh();
+  };
+  setInterval(() => ws.readyState === 1 && ws.send("ping"), 25000);
+}
+let rt; const debounceRefresh = () => { clearTimeout(rt); rt = setTimeout(refreshAll, 300); };
+async function refreshAll() {
+  try {
+    S.mine = await api("/ideas?mine=true");
+    S.tickets = (await api("/tickets")).filter((t) => t.assignee_id === S.user.id || t.idea.author_id === S.user.id);
+    renderMine(); renderTickets();
+    if (S.sel) showIdea(S.sel, true);
+  } catch (e) { console.warn(e); }
+}
+
+// ------------------------------------------------------------------ tabs
+$$("nav button").forEach((b) => (b.onclick = () => {
+  $$("nav button").forEach((x) => x.classList.toggle("active", x === b));
+  $$(".tab").forEach((t) => t.classList.toggle("hidden", t.id !== `tab-${b.dataset.tab}`));
+}));
+
+// ------------------------------------------------------------------ capture: live duplicate check
+const F = () => ({ title: $("#f-title").value.trim(), department: $("#f-dept").value.trim() || S.user?.department || "General", description: $("#f-desc").value.trim(), expected_impact: $("#f-impact").value.trim() });
+
+// ------------------------------------------------------------------ capture: inline validation (rules come from the server)
+let RULES = {
+  title: { label: "Title", required: true, min: 3, max: 200 },
+  department: { label: "Department", required: false, min: 0, max: 40 },
+  description: { label: "Description", required: true, min: 10, max: 5000 },
+  expected_impact: { label: "Expected impact", required: false, min: 0, max: 1000 },
+};
+const FIELD_INPUT = { title: "#f-title", department: "#f-dept", description: "#f-desc", expected_impact: "#f-impact" };
+const touched = new Set(); let showAll = false;
+async function loadRules() {
+  try { const r = await api("/rules"); RULES = Object.fromEntries(Object.entries(r.fields).map(([k, v]) => [k, { ...v, label: k === "expected_impact" ? "Expected impact" : v.label }])); } catch {}
+  for (const [f, sel] of Object.entries(FIELD_INPUT)) if (RULES[f]) $(sel).maxLength = RULES[f].max;
+  validateForm();
+}
+function fieldError(f, v) {
+  const r = RULES[f]; if (!r) return "";
+  if (!v) return r.required ? `${r.label} is required` : "";
+  if (v.length < r.min) return `${r.label} needs at least ${r.min} characters (${r.min - v.length} more)`;
+  if (v.length > r.max) return `${r.label} is too long: ${v.length} of max ${r.max} characters`;
+  return "";
+}
+function setFieldMsg(f, msg) {
+  const box = document.querySelector(`.field[data-f="${f}"]`); if (!box) return;
+  box.classList.toggle("invalid", !!msg); box.querySelector(".msg").textContent = msg || "";
+}
+function validateForm() {   // returns the fields with errors; shows them for touched fields (all after a submit attempt)
+  const bad = [];
+  for (const [f, sel] of Object.entries(FIELD_INPUT)) {
+    const v = $(sel).value.trim(), r = RULES[f];
+    const err = fieldError(f, v); if (err) bad.push(f);
+    setFieldMsg(f, showAll || touched.has(f) ? err : "");
+    const c = document.querySelector(`.field[data-f="${f}"] .count`);
+    if (c && r) { c.textContent = v.length ? `${v.length} / ${r.max}` : ""; c.classList.toggle("near", v.length > r.max * 0.9); }
+  }
+  return bad;
+}
+function resetForm() { touched.clear(); showAll = false; validateForm(); }
+for (const [f, sel] of Object.entries(FIELD_INPUT)) {
+  $(sel).addEventListener("input", validateForm);
+  $(sel).addEventListener("blur", () => { if ($(sel).value.trim()) touched.add(f); validateForm(); });
+}
+let pt, st, scoreSeq = 0;
+["#f-title", "#f-desc", "#f-impact"].forEach((s) => $(s).addEventListener("input", () => {
+  clearTimeout(pt); pt = setTimeout(preview, 350);
+  clearTimeout(st); st = setTimeout(aiScore, 1500);   // AI first pass once typing pauses
+}));
+async function preview() {
+  const f = F();
+  if ((f.title + f.description).length < 15) return;
+  try {
+    const r = await api("/similar/preview", { body: f });
+    $("#dups").innerHTML = r.matches.length ? r.matches.map((m) => `<div class="dup"><b>${esc(m.id)} · ${Math.round(m.similarity * 100)}% similar</b><div>${esc(m.title)}</div><div class="tiny muted">${esc(m.status)}</div></div>`).join("") : `<span class="muted">No similar ideas found. Looks original.</span>`;
+  } catch (e) { $("#dups").innerHTML = `<span class="bad">${esc(e.message)}</span>`; }
+}
+async function aiScore() {
+  const f = F();
+  if (f.description.split(/\s+/).length < 6) return;
+  const seq = ++scoreSeq;
+  $("#score-note").textContent = "AI is scoring your draft…";
+  try {
+    const r = await api("/score/preview", { body: f });
+    if (seq !== scoreSeq) return;   // a newer draft is being scored
+    const v = r.quick_score ?? 0;
+    $("#ring").style.setProperty("--v", v); $("#ring").style.setProperty("--c", tone(r.quick_score));
+    $("#ring span").textContent = r.quick_score != null ? Math.round(v) : "--";
+    $("#vague").classList.toggle("hidden", !r.vague);
+    $("#score-note").textContent = r.tip ? `${r.tip} (${r.model})` : "AI first pass · full evaluation after submit";
+  } catch (e) { if (seq === scoreSeq) $("#score-note").textContent = e.message; }
+}
+async function submitIdea(submit) {
+  const f = F();
+  showAll = true;
+  const bad = validateForm();
+  if (bad.length) { $(FIELD_INPUT[bad[0]]).focus(); return; }
+  $("#submit").disabled = true; $("#save-draft").disabled = true;
+  try {
+    const r = await api("/ideas", { body: { ...f, submit, source: S.voice ? "voice" : "desktop" } });
+    toast(`${r.idea.id} ${submit ? "submitted" : "saved"}`, "AI analysis running…", "ok");
+    $("#result").classList.remove("hidden");
+    $("#result").innerHTML = `<div class="hud-title">${esc(r.idea.id)} · analyzing</div><div id="res-step" class="tiny muted">Queued…</div><div class="bar"><i id="res-bar" style="width:5%"></i></div>`;
+    pollJob(r.job.id, r.idea.id);
+    ["#f-title", "#f-desc", "#f-impact"].forEach((s) => ($(s).value = "")); S.voice = false; $("#transcript").classList.add("hidden");
+    resetForm();
+  } catch (e) {
+    // the server's own validation (422): put each message under its field
+    const errs = e.status === 422 && Array.isArray(e.detail) ? e.detail.filter((d) => FIELD_INPUT[d.loc?.[d.loc.length - 1]]) : [];
+    if (errs.length) {
+      for (const d of errs) setFieldMsg(d.loc[d.loc.length - 1], d.msg.replace(/^Value error, /, ""));
+      $(FIELD_INPUT[errs[0].loc[errs[0].loc.length - 1]]).focus();
+    } else toast("Could not submit", e.message, "bad");
+  } finally { $("#submit").disabled = false; $("#save-draft").disabled = false; }
+}
+async function pollJob(jobId, ideaId) {
+  for (let i = 0; i < 600; i++) {
+    const j = await api(`/jobs/${jobId}`);
+    if ($("#res-step")) { $("#res-step").textContent = j.step || j.status; $("#res-bar").style.width = `${j.progress}%`; }
+    if (j.status === "done" || j.status === "failed") break;
+    await new Promise((r) => setTimeout(r, 700));
+  }
+  const d = await api(`/ideas/${ideaId}`);
+  const ev = d.evaluation;
+  $("#result").innerHTML = ev ? `<div class="hud-title">${esc(d.id)} · AI verdict</div>
+    <div class="row gap"><div class="ring" style="--v:${ev.weighted_total};--c:${tone(ev.weighted_total)};width:70px;height:70px"><span style="width:54px;height:54px;font-size:18px">${Math.round(ev.weighted_total)}</span></div>
+    <div><b style="text-transform:capitalize;color:${tone(ev.weighted_total)}">${esc(ev.recommendation)}</b><div class="tiny muted">${esc(ev.summary)}</div></div></div>
+    ${d.related.length ? `<div class="tiny warn" style="margin-top:8px">Overlaps: ${d.related.map((r) => `${esc(r.id)} (${esc(r.kind)})`).join(", ")}</div>` : ""}
+    <button class="btn ghost" style="margin-top:10px;width:100%" id="open-detail">Open details & suggestions →</button>` : `<span class="bad">Analysis failed. It will retry from My ideas.</span>`;
+  if ($("#open-detail")) $("#open-detail").onclick = () => openMine(d.id);
+  refreshAll();
+}
+$("#submit").onclick = () => submitIdea(true);
+$("#save-draft").onclick = () => submitIdea(false);
+document.addEventListener("keydown", (e) => { if (e.ctrlKey && e.key === "Enter" && !$("#tab-capture").classList.contains("hidden")) submitIdea(true); });
+
+// ------------------------------------------------------------------ capture: voice (local Whisper on the server)
+let rec, chunks = [];
+$("#mic").onclick = async () => {
+  if (rec && rec.state === "recording") { rec.stop(); return; }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+    rec = new MediaRecorder(stream, { mimeType: "audio/webm;codecs=opus" }); chunks = [];
+    rec.ondataavailable = (e) => chunks.push(e.data);
+    rec.onstop = async () => {
+      stream.getTracks().forEach((t) => t.stop());
+      $("#mic").classList.remove("rec"); $("#mic-label").textContent = "Transcribing locally…";
+      const fd = new FormData(); fd.append("audio", new Blob(chunks, { type: "audio/webm" }), "idea.webm"); fd.append("department", $("#f-dept").value);
+      try {
+        const r = await api("/speech/transcribe", { form: fd });
+        $("#transcript").classList.remove("hidden"); $("#transcript").textContent = `“${r.text}”`;
+        if (!r.idea) {   // server AI busy or offline: structure it with this PC's built-in model
+          $("#mic-label").textContent = "Structuring on this PC…";
+          r.idea = await window.nexus.localai.structure(r.text, $("#f-dept").value);
+        }
+        $("#f-title").value = r.idea.title; $("#f-desc").value = r.idea.description; $("#f-impact").value = r.idea.expected_impact;
+        if (r.idea.department) $("#f-dept").value = r.idea.department;
+        S.voice = true; touched.add("title"); touched.add("description"); validateForm(); preview(); toast("Voice captured", "Review the fields, then submit", "ok");
+      } catch (e) { toast("Transcription failed", e.message, "bad"); }
+      $("#mic-label").textContent = "Speak your idea";
+    };
+    rec.start(); $("#mic").classList.add("rec"); $("#mic-label").textContent = "Listening… click to stop";
+  } catch (e) { toast("Microphone unavailable", e.message, "bad"); }
+};
+
+// ------------------------------------------------------------------ capture: Excel
+$("#excel-template").onclick = async () => {
+  try {
+    const r = await fetch(`${S.server}/api/import/template`, { headers: { Authorization: `Bearer ${S.token}` } });
+    if (!r.ok) throw new Error(r.status === 401 ? "Please sign in again." : `Server answered ${r.status}`);
+    const bytes = new Uint8Array(await r.arrayBuffer());
+    let bin = ""; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    const saved = await window.nexus.saveFile("nexus-idea-template.xlsx", btoa(bin));
+    if (saved) toast("Template saved", "Fill the 'Ideas' sheet (Excel checks each cell), then use Import Excel / CSV.", "ok");
+  } catch (e) { toast("Could not get the template", e.message, "bad"); }
+};
+$("#excel").onclick = async () => {
+  const f = await window.nexus.pickFile();
+  if (!f) return;
+  if (f.error) return toast("Import failed", f.error, "bad");
+  const bin = Uint8Array.from(atob(f.data), (c) => c.charCodeAt(0));
+  const fd = new FormData(); fd.append("file", new Blob([bin]), f.name);
+  const p = $("#import-panel"); p.classList.remove("hidden"); p.style.marginTop = "16px";
+  p.innerHTML = `<div class="hud-title">${esc(f.name)}</div><div class="tiny muted" style="margin-top:6px">Checking every row, then the AI looks for duplicates of existing ideas (up to a minute)…</div><div class="bar"><i style="width:35%"></i></div>`;
+  p.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  $("#excel").disabled = true;
+  try {
+    const r = await api("/import/excel", { form: fd });
+    requestAnimationFrame(() => p.scrollIntoView({ behavior: "smooth", block: "nearest" }));
+    p.innerHTML = `<div class="row between"><div class="hud-title">${esc(f.name)} · ${r.count} rows</div><div class="row gap"><button class="btn ghost" id="imp-cancel">Cancel</button><button class="btn" id="imp-go">Import selected</button></div></div>
+      <div class="tiny ${r.valid < r.count ? "warn" : "muted"}" style="margin:6px 0">${r.valid} of ${r.count} rows can be imported${r.valid < r.count ? ". Rows with problems are unticked: fix them in the file and import it again." : "."}</div>
+      <table><tr><th></th><th>Row</th><th>Title</th><th>Dept</th><th>Description</th><th>Check</th></tr>${r.rows.map((x, i) => `<tr><td><input type="checkbox" data-i="${i}" ${x.valid ? "checked" : "disabled"}></td><td class="tiny muted">${x.row}</td><td>${esc(x.title) || '<span class="muted">-</span>'}</td><td>${esc(x.department)}</td><td class="tiny muted">${esc(x.description.slice(0, 120))}</td><td class="tiny">${
+        !x.valid ? `<span class="bad">${x.errors.map(esc).join("<br>")}</span>`
+        : x.possible_duplicate ? `<span class="warn" title="${esc(x.possible_duplicate.explanation || "")}">≈ ${esc(x.possible_duplicate.id)} (${esc(x.possible_duplicate.band)})</span>` : '<span class="ok">original</span>'}</td></tr>`).join("")}</table>`;
+    $("#imp-cancel").onclick = () => p.classList.add("hidden");
+    $("#imp-go").onclick = async () => {
+      const rows = $$("#import-panel input[data-i]:checked").map((c) => r.rows[+c.dataset.i]).map(({ title, department, description, expected_impact }) => ({ title, department, description, expected_impact, submit: true }));
+      if (!rows.length) return toast("Nothing selected", "Tick at least one valid row.", "bad");
+      try {
+        const out = await api("/import/commit", { body: { rows } });
+        toast(`Imported ${out.created.length} ideas`, "Each one is being scored now", "ok"); p.classList.add("hidden"); refreshAll();
+      } catch (e) { toast("Import failed", e.message, "bad"); }
+    };
+  } catch (e) { p.classList.add("hidden"); toast("Import failed", e.message, "bad"); }
+  finally { $("#excel").disabled = false; }
+};
+
+// ------------------------------------------------------------------ my ideas
+function renderMine() {
+  const pending = S.mine.filter((i) => i.status === "Needs Revision").length;
+  $("#mine-badge").textContent = pending; $("#mine-badge").classList.toggle("hidden", !pending);
+  $("#mine-list").innerHTML = S.mine.length ? S.mine.map((i) => `<div class="card ${S.sel === i.id ? "sel" : ""}" data-id="${i.id}">
+    <div class="row between"><span class="tiny hud">${esc(i.id)}${i.ticket ? " · " + esc(i.ticket.key) : ""}</span>${chip(i.status)}</div>
+    <div class="t">${esc(i.title)}</div><div class="row between tiny muted"><span>AI ${i.score ?? "…"} · ${esc(i.recommendation || i.ai_status)}</span><span>r${i.revision}</span></div></div>`).join("") : `<p class="muted">No ideas yet. Capture your first one!</p>`;
+  $$("#mine-list .card").forEach((c) => (c.onclick = () => showIdea(c.dataset.id)));
+}
+window.openMine = (id) => { $$("nav button")[1].click(); showIdea(id); };
+async function showIdea(id, quiet) {
+  S.sel = id; if (!quiet) renderMine();
+  const d = await api(`/ideas/${id}`); const ev = d.evaluation; const sug = d.suggestions?.data;
+  const canRevise = d.status === "Needs Revision" || d.status === "Draft";
+  $("#mine-detail").innerHTML = `
+    <div class="row between"><div><div class="tiny hud">${esc(d.id)} · r${d.revision} · ${esc(d.department)}</div><h2 style="margin:4px 0;color:#fff">${esc(d.title)}</h2></div>${chip(d.status)}</div>
+    <p>${esc(d.description)}</p><p class="tiny"><span class="muted">Impact:</span> ${esc(d.expected_impact)}</p>
+    ${ev ? `<div class="hud-title" style="margin-top:14px">AI evaluation · ${Math.round(ev.weighted_total)}/100 · ${esc(ev.recommendation)}</div>
+      ${ev.scores.map((s) => `<div class="crit"><div class="row between"><b>${esc(s.label)}</b><span style="color:${tone(s.score * 10)}">${s.score}/10</span></div><div class="bar"><i style="width:${s.score * 10}%;background:${tone(s.score * 10)}"></i></div><div class="tiny muted" style="margin-top:4px">${esc(s.rationale)}</div></div>`).join("")}` : `<p class="muted">AI analysis in progress…</p>`}
+    ${sug ? `<div class="hud-title" style="margin-top:14px">Improvement suggestions</div>
+      <div class="tiny"><b>MVP:</b> ${sug.mvp_scope.map(esc).join(" · ")}</div>
+      <div class="tiny" style="margin-top:4px"><b>Metrics:</b> ${sug.success_metrics.map((m) => esc(`${m.metric}: ${m.baseline} → ${m.target} ${m.unit} (${m.period})`)).join(" · ")}</div>
+      ${canRevise ? `<button class="btn ghost" style="margin-top:8px" id="apply-sug">Apply suggestions as a new revision</button>` : ""}` : ""}
+    ${d.related.length ? `<div class="hud-title" style="margin-top:14px">Overlaps</div>${d.related.map((r) => `<div class="tiny"><span class="warn">${esc(r.id)} (${esc(r.kind)})</span> ${esc(r.explanation)}</div>`).join("")}` : ""}
+    <div class="hud-title" style="margin-top:14px">Discussion</div>
+    ${d.comments.map((c) => `<div class="comment ${c.kind}"><div class="tiny muted">${esc(c.author?.name || "")}${c.kind === "agent" ? "'s agent" : ""} · ${esc(c.author?.role || "")}</div>${esc(c.body)}</div>`).join("") || '<p class="tiny muted">No comments yet.</p>'}
+    <div class="row gap" style="margin-top:8px"><input id="reply" placeholder="Reply to reviewers…" style="margin:0"><button class="btn" id="send-reply">Send</button></div>
+    ${canRevise ? `<button class="btn ok" style="margin-top:12px;width:100%" id="resubmit">${d.status === "Draft" ? "Submit for review" : "Resubmit for review"}</button>` : ""}`;
+  $("#send-reply").onclick = async () => { const b = $("#reply").value.trim(); if (!b) return; await api(`/ideas/${id}/comments`, { body: { body: b } }); showIdea(id, true); };
+  if ($("#resubmit")) $("#resubmit").onclick = async () => { try { await api(`/ideas/${id}/submit`, { method: "POST" }); toast(`${id} resubmitted`, "", "ok"); refreshAll(); } catch (e) { toast("Cannot submit", e.message, "bad"); } };
+  if ($("#apply-sug")) $("#apply-sug").onclick = async () => {
+    await api(`/ideas/${id}/apply-suggestions`, { body: { title: sug.suggested_title, description: `${sug.refined_description}\n\nMVP: ${sug.mvp_scope.join("; ")}.`, expected_impact: sug.refined_expected_impact } });
+    toast("Revision saved", "Original preserved · re-scoring", "ok"); refreshAll();
+  };
+}
+
+// ------------------------------------------------------------------ implement (agent)
+function renderTickets() {
+  const open = S.tickets.filter((t) => ["New", "Active"].includes(t.state)).length;
+  $("#agent-badge").textContent = open; $("#agent-badge").classList.toggle("hidden", !open);
+  $("#tickets").innerHTML = S.tickets.length ? S.tickets.map((t) => `<div class="card ${S.ticket?.id === t.id ? "sel" : ""}" data-id="${t.id}">
+    <div class="row between"><span class="tiny hud">${esc(t.key)}</span>${chip(t.state)}</div><div class="t">${esc(t.idea.title)}</div>
+    <div class="row between tiny muted"><span>${t.progress}% · ${t.milestones} milestones</span><span class="${t.agent_state === "running" ? "hud" : t.agent_state === "done" ? "ok" : ""}">agent: ${esc(t.agent_state)}</span></div></div>`).join("")
+    : `<p class="muted">Nothing assigned yet. When an admin approves your idea it appears here instantly.</p>`;
+  $$("#tickets .card").forEach((c) => (c.onclick = () => selectTicket(+c.dataset.id)));
+}
+function selectTicket(id) {
+  S.ticket = S.tickets.find((t) => t.id === id); renderTickets();
+  const ws = S.workspace[id] || S.ticket.repo_path || "";
+  S.workspace[id] = ws;
+  $("#agent-title").textContent = `${S.ticket.key} · ${S.ticket.idea.title}`;
+  $("#agent-ws").textContent = ws ? `Workspace: ${ws}` : "Choose a workspace folder to begin";
+  $("#agent-folder").disabled = false; $("#agent-start").disabled = !ws || S.running[id];
+  $("#agent-stop").classList.toggle("hidden", !S.running[id]);
+}
+$("#agent-folder").onclick = async () => {
+  const p = await window.nexus.pickFolder(); if (!p || !S.ticket) return;
+  S.workspace[S.ticket.id] = p; selectTicket(S.ticket.id);
+};
+$("#agent-start").onclick = async () => {
+  const t = S.ticket; if (!t) return;
+  $("#console").innerHTML = ""; $("#plan").classList.add("hidden");
+  const r = await window.nexus.agent.start({ server: S.server, token: S.token, ticketId: t.id, ideaId: t.idea.id, workspace: S.workspace[t.id], autoRun: $("#autorun").checked, resolveOnFinish: true });
+  if (!r.ok) return toast("Agent", r.error, "bad");
+  S.running[t.id] = true; selectTicket(t.id);
+};
+$("#agent-stop").onclick = () => S.ticket && window.nexus.agent.stop(S.ticket.id);
+
+const log = (cls, text) => { const c = $("#console"); const d = document.createElement("div"); d.className = `l ${cls}`; d.textContent = text; c.append(d); c.scrollTop = c.scrollHeight; return d; };
+window.nexus.agent.onEvent((e) => {
+  if (S.ticket?.id !== e.ticketId) { if (e.type === "done") toast("Agent finished", e.text || "", "ok"); return; }
+  switch (e.type) {
+    case "status": log(e.state === "failed" ? "err" : "act", `● ${e.text}`); if (["idle", "failed", "done"].includes(e.state)) { S.running[e.ticketId] = false; selectTicket(e.ticketId); } break;
+    case "phase": log("act", `▸ ${e.text}…`); break;
+    case "plan": $("#plan").classList.remove("hidden"); $("#plan").innerHTML = `<b>Plan</b> · <span class="tiny muted">${esc(e.model || "")}</span><div class="tiny" style="margin:4px 0">${esc(e.plan.summary)} <span class="muted">(${esc(e.plan.stack)})</span></div>${(e.plan.milestones || []).map((m) => `<div class="m" data-t="${esc(m)}">○ ${esc(m)}</div>`).join("")}`; break;
+    case "step": log("think", `[${e.step}] ${e.thought || ""}`); log("act", `   → ${e.action} ${e.args}`); break;
+    case "observation": log("obs", e.text.split("\n").slice(0, 12).join("\n")); break;
+    case "file": log("file", `   ✎ wrote ${e.path} (${e.bytes} bytes)`); break;
+    case "run": log("act", `   $ ${e.command}`); break;
+    case "stdout": log("out", e.text.trimEnd()); break;
+    case "milestone": log("ms", `   ◆ milestone "${e.title}" → ${e.status}`); $$("#plan .m").forEach((m) => { if (m.dataset.t === e.title) { m.className = `m ${e.status}`; m.textContent = `${e.status === "done" ? "●" : "◐"} ${e.title}`; } }); break;
+    case "warn": log("err", `! ${e.text}`); break;
+    case "error": log("err", `✖ ${e.text}`); S.running[e.ticketId] = false; selectTicket(e.ticketId); break;
+    case "approval": {
+      const d = log("approve", ""); d.innerHTML = `Agent wants to run: <code>${esc(e.command)}</code> <button class="btn ok" style="padding:3px 10px">Allow</button> <button class="btn danger" style="padding:3px 10px">Deny</button>`;
+      const [ok, no] = d.querySelectorAll("button");
+      ok.onclick = () => { window.nexus.agent.approve(e.ticketId, e.id, true); d.innerHTML = `✔ allowed: <code>${esc(e.command)}</code>`; };
+      no.onclick = () => { window.nexus.agent.approve(e.ticketId, e.id, false); d.innerHTML = `✖ denied: <code>${esc(e.command)}</code>`; };
+      window.nexus.notify("Agent needs approval", e.command); break;
+    }
+    case "done":
+      log("file", `✔ MVP complete. ${e.text || ""}\nHow to run: ${e.how_to_run || "see README.md"}`);
+      S.running[e.ticketId] = false; selectTicket(e.ticketId);
+      window.nexus.notify("Implementation complete", `${S.ticket.key} moved to Resolved`); window.nexus.openFolder(S.workspace[e.ticketId]); break;
+  }
+});
+
+boot();

@@ -1,0 +1,58 @@
+{
+  "_comment": "Nexus server AI: llama.cpp + models, all open source. Downloaded once by app.runtime, verified by SHA-256, then fully offline.",
+  "llama_cpp": {
+    "build": "b13084",
+    "file": "llama-b13084-bin-win-cpu-x64.zip",
+    "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13084/llama-b13084-bin-win-cpu-x64.zip",
+    "size": 25643923,
+    "sha256": "81b6246dd5a44dd31ef724a642582873deacb160616a138438cb179dc924d68b"
+  },
+  "models": {
+    "server-chat": {
+      "label": "Qwen3-4B-Instruct-2507 (evaluation, Apache-2.0)",
+      "file": "Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
+      "url": "https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF/resolve/main/Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
+      "size": 2497281120,
+      "sha256": "3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597",
+      "ctx": 8192
+    },
+    "server-embed": {
+      "label": "all-MiniLM-L6-v2 (duplicate search, Apache-2.0)",
+      "file": "all-MiniLM-L6-v2-Q8_0.gguf",
+      "url": "https://huggingface.co/second-state/All-MiniLM-L6-v2-Embedding-GGUF/resolve/main/all-MiniLM-L6-v2-Q8_0.gguf",
+      "size": 25008064,
+      "sha256": "263215c3cadd6e16740741a7624ab4cbb6c8e777688bd5331ecfbf5681c2f8ed",
+      "ctx": 512
+    }
+  },
+  "speech": {
+    "label": "Whisper small.en (speech-to-text, MIT)",
+    "dir": "whisper-small.en",
+    "files": [
+      {
+        "file": "config.json",
+        "size": 2657,
+        "sha256": "666a9605530ac1f61fa8177f3702b4dacec9966749e42610839fcc32661d5fae",
+        "url": "https://huggingface.co/Systran/faster-whisper-small.en/resolve/d1d751a5f8271d482d14ca55d9e2deeebbae577f/config.json"
+      },
+      {
+        "file": "model.bin",
+        "size": 483545366,
+        "sha256": "62b2a45b05ee59acb4a5341b33ee35e041395d378d418a18acfe4c9e768ee37a",
+        "url": "https://huggingface.co/Systran/faster-whisper-small.en/resolve/d1d751a5f8271d482d14ca55d9e2deeebbae577f/model.bin"
+      },
+      {
+        "file": "tokenizer.json",
+        "size": 2128466,
+        "sha256": "929c5252409436dce1b38a75d1abbcb5e132d170d8e324e4e04ed915fa2d22df",
+        "url": "https://huggingface.co/Systran/faster-whisper-small.en/resolve/d1d751a5f8271d482d14ca55d9e2deeebbae577f/tokenizer.json"
+      },
+      {
+        "file": "vocabulary.txt",
+        "size": 422309,
+        "sha256": "ff77588746d3a2595d32ab5b69ffd7b95ce2441ac57533cb66fc3eb575a115cf",
+        "url": "https://huggingface.co/Systran/faster-whisper-small.en/resolve/d1d751a5f8271d482d14ca55d9e2deeebbae577f/vocabulary.txt"
+      }
+    ]
+  }
+}

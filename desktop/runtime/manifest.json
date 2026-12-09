@@ -1,0 +1,20 @@
+{
+  "_comment": "Nexus Desktop's built-in AI, shipped inside the app. Prepared by fetch-ai.js, verified by SHA-256.",
+  "llama_cpp": {
+    "build": "b13084",
+    "file": "llama-b13084-bin-win-cpu-x64.zip",
+    "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13084/llama-b13084-bin-win-cpu-x64.zip",
+    "size": 25643923,
+    "sha256": "81b6246dd5a44dd31ef724a642582873deacb160616a138438cb179dc924d68b"
+  },
+  "models": {
+    "desktop-coder": {
+      "label": "Qwen2.5-Coder-3B-Instruct (implementation agent, Qwen research licence)",
+      "file": "qwen2.5-coder-3b-instruct-q4_k_m.gguf",
+      "url": "https://huggingface.co/Qwen/Qwen2.5-Coder-3B-Instruct-GGUF/resolve/main/qwen2.5-coder-3b-instruct-q4_k_m.gguf",
+      "size": 2104932800,
+      "sha256": "724fb256bec1ff062b2f65e4569e871ad2e95ab2a3989723d1769c54294730b7",
+      "ctx": 16384
+    }
+  }
+}

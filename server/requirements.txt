@@ -1,0 +1,12 @@
+# Nexus API server. All packages are open source (MIT / BSD / Apache-2.0).
+fastapi>=0.115            # web API: routes, login check, uploads, WebSocket
+uvicorn[standard]>=0.32   # runs the FastAPI app on port 8000 (includes the WebSocket support)
+python-multipart>=0.0.12  # lets FastAPI receive file uploads (Excel import, voice recordings)
+pydantic>=2.9             # request validation + the JSON schemas that force the AI's answer format
+sqlalchemy>=2.0           # database layer over SQLite (nexus.db)
+numpy>=2.1                # similarity maths on embeddings; audio samples for Whisper
+httpx>=0.27               # talks to the local llama-server models; downloads the model files
+openpyxl>=3.1             # reads .xlsx files for Excel import
+faster-whisper>=1.1       # speech-to-text (Whisper small.en, runs on CPU)
+av>=13                    # decodes desktop voice recordings (webm/opus) to audio for Whisper
+pytest>=8.3               # tests only (server/tests)
