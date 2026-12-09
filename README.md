@@ -1,4 +1,6 @@
-# Nexus · IdeaLoop AI
+# InnovateX-IdeaLoop-AI · Nexus
+
+Transform a basic employee idea submission process into an intelligent, AI-powered innovation management platform.
 
 Takes an employee idea from capture to measured impact: **capture → AI evaluation → duplicate detection → improve or fuse → human review → approval → implementation → impact**.
 
