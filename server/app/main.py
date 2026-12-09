@@ -226,7 +226,7 @@ class FusionIn(BaseModel):
 
 
 class FusionCommitIn(BaseModel):
-    sources: list[str] = Field(min_length=2, max_length=6)
+    sources: list[str] = Field(min_length=2, max_length=5)   # same as FusionIn
     title: str = Field(min_length=intake.FIELDS["title"][2], max_length=intake.FIELDS["title"][3])
     department: str = Field(default="Cross-functional", min_length=1, max_length=intake.FIELDS["department"][3])
     description: str = Field(min_length=intake.FIELDS["description"][2], max_length=intake.FIELDS["description"][3])
