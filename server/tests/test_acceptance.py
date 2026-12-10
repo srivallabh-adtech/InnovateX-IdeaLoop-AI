@@ -692,3 +692,33 @@ def test_render_uses_brevo_for_email(c, monkeypatch):
         assert c.get("/api/admin/email-status", headers=nisha).json()["method"] == "smtp"
     finally:
         mailer.MAIL_ENV.unlink()
+
+
+def test_builtin_ai_only_on_windows():
+    from app import runtime
+    assert runtime.runtime_switch("win32", "") == (True, "")
+    on_linux, why = runtime.runtime_switch("linux", "")
+    assert on_linux is False and "Windows" in why and "Linux" in why
+    assert runtime.runtime_switch("linux", "on")[0] is False          # cannot be forced: no Linux build
+    assert runtime.runtime_switch("win32", "off")[0] is False
+
+
+def test_unavailable_builtin_ai_says_what_to_do(c, monkeypatch):
+    from app import runtime
+    monkeypatch.setattr(runtime, "DISABLED_REASON", "only available on a Windows server (this server runs Linux)")
+    nisha = login(c, "nisha@nexus.demo")
+    st = c.get("/api/ai/status").json()
+    assert st["ready"] is False and "AI Settings" in st["mode"] and "Windows" in st["mode"]
+    r = c.post("/api/ask", headers=nisha, json={"question": "Which ideas save time?"})
+    assert r.status_code == 503 and "AI Settings" in r.json()["detail"]
+    s = c.get("/api/admin/ai-settings", headers=nisha).json()
+    assert s["local_available"] is False and "Windows" in s["local_reason"]
+
+
+def test_secret_from_environment(monkeypatch):
+    from app import auth
+    key = "x" * 40
+    assert auth._load_secret(key) == key.encode()
+    with pytest.raises(SystemExit, match="at least 32"):
+        auth._load_secret("too-short")
+    assert len(auth._load_secret("")) >= 32               # no variable: the server/.secret file, as before

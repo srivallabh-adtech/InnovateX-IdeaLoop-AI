@@ -6,7 +6,8 @@ local llama-server processes. No other preinstalled software is needed.
   speech: Whisper small.en files for faster-whisper (loaded in the API process)
 
 Usage:  python -m app.runtime fetch      # pre-download everything (setup.ps1 calls this)
-Env:    NEXUS_RUNTIME=off disables it (automated tests only).
+Env:    NEXUS_RUNTIME=off disables it (automated tests). It is also off on non-Windows servers (e.g.
+        Render, Linux): the bundled llama.cpp is a Windows build. Use a provider on AI Settings there.
 """
 from __future__ import annotations
 
@@ -29,7 +30,22 @@ MANIFEST = json.loads((RUNTIME / "manifest.json").read_text(encoding="utf-8"))
 BIN_DIR = RUNTIME / "llama"
 MODELS_DIR = RUNTIME / "models"
 LOGS_DIR = RUNTIME / "logs"
-ENABLED = os.environ.get("NEXUS_RUNTIME", "on").lower() not in ("off", "0", "false", "no")
+
+
+def runtime_switch(platform: str | None = None, env: str | None = None) -> tuple[bool, str]:
+    """(enabled, why not). The built-in models need the Windows llama.cpp build in the manifest, so on any
+    other OS they stay off instead of downloading files that cannot run (and Whisper would not fit the
+    small memory of a typical cloud instance anyway)."""
+    platform = sys.platform if platform is None else platform
+    v = (os.environ.get("NEXUS_RUNTIME", "") if env is None else env).strip().lower()
+    if v in ("off", "0", "false", "no"):
+        return False, "switched off on this server (NEXUS_RUNTIME=off)"
+    if platform != "win32":
+        return False, "only available on a Windows server (this server runs " + ("Linux" if platform.startswith("linux") else platform) + ")"
+    return True, ""
+
+
+ENABLED, DISABLED_REASON = runtime_switch()
 
 SERVERS = {
     "embed": {"model": "server-embed", "port": 8092,
@@ -38,7 +54,7 @@ SERVERS = {
              "args": ["-c", "8192", "-np", "1", "--jinja"]},
 }
 
-state: dict = {"phase": "idle" if ENABLED else "disabled", "detail": "", "progress": None,
+state: dict = {"phase": "idle" if ENABLED else "disabled", "detail": "" if ENABLED else f"Built-in AI {DISABLED_REASON}", "progress": None,
                "chat": False, "embed": False, "error": None}
 _procs: dict[str, subprocess.Popen] = {}
 _lock = threading.Lock()

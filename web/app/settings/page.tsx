@@ -10,7 +10,7 @@ import { api } from "@/lib/api";
 
 type Preset = { id: string; label: string; base_url: string; key: boolean | "optional"; services: string[]; examples: Record<string, string> };
 type Saved = { provider: string; base_url: string; model: string; has_key: boolean; key_hint: string; key_unreadable: boolean };
-type Settings = { services: Record<string, Saved>; presets: Preset[]; local_available: boolean };
+type Settings = { services: Record<string, Saved>; presets: Preset[]; local_available: boolean; local_reason?: string };
 type TestResult = { ok: boolean; detail: string; models: string[] };
 type Service = { id: string; title: string; sends: string; desc: string };
 
@@ -77,7 +77,7 @@ function ServiceCard({ svc, saved, settings }: { svc: Service; saved: Saved; set
           <select className="w-full min-w-0 truncate" value={provider} onChange={(e) => pick(e.target.value)}>
             {choices.map((p) => {
               const off = p.id === "local" && !settings.local_available;
-              return <option key={p.id} value={p.id} disabled={off}>{p.label}{off ? " (switched off on this server)" : ""}</option>;
+              return <option key={p.id} value={p.id} disabled={off}>{p.label}{off ? ` (${settings.local_reason?.startsWith("only available on a Windows") ? "Windows servers only" : "switched off on this server"})` : ""}</option>;
             })}
           </select>
         </Field>
@@ -172,6 +172,13 @@ export default function AISettings() {
           {status && (
             <div className={clsx("mb-4 rounded-lg border px-3 py-2 text-xs", status.ready ? "border-ok/30 bg-ok/5 text-ok" : "border-warn/30 bg-warn/5 text-warn")}>
               {status.ready ? `AI ready: ${status.generation_model} for text, ${status.embedding_model} for embeddings.` : status.mode}
+            </div>
+          )}
+          {!data.local_available && Object.values(data.services).some((s) => s.provider === "local") && (
+            <div role="alert" className="mb-4 rounded-lg border border-bad/40 bg-bad/10 px-3 py-2 text-xs text-bad">
+              The built-in local models are {data.local_reason || "not available on this server"}, so the services still set to them
+              ({SERVICES.filter((s) => data.services[s.id]?.provider === "local").map((s) => s.title).join(", ")}) do not work.
+              Choose a provider such as Google Gemini or OpenAI for each of them below, enter its API key, and save.
             </div>
           )}
           <AnalysisCard />

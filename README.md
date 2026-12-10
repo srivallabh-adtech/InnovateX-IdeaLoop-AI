@@ -48,7 +48,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\start.ps1   # each time: API 
 * Sign-in is by email and password. The 9 demo people (6 employees, 2 reviewers, 1 admin) sign in with the password **`Adtech@2026`**, for example admin `nisha@nexus.demo`. They are not asked to change it. The test users and their password are listed in [`server/demo-users.json`](server/demo-users.json), which Nexus reads when it creates a new database; set `NEXUS_DEMO_PASSWORD` to override the password; anyone who reads this README knows the default, so change it for a real rollout.
 * Admins add people in the web portal under **Users & Access**: name, email, role (Employee, Reviewer or Admin). Nexus emails them a random temporary password; see [Accounts and sign-in](#accounts-and-sign-in).
 * A sign-in lasts 1 hour, then web and desktop ask to sign in again. Change it with `start.ps1 -SessionHours 8`.
-* The key that signs session tokens (JWT) is created on first start in `server/.secret`. It also encrypts the API keys saved on AI Settings, so back it up together with the database (`server/nexus.db`).
+* The key that signs session tokens (JWT) is created on first start in `server/.secret`. It also encrypts the API keys saved on AI Settings, so back it up together with the database (`server/nexus.db`). To supply it yourself (for example on a host that wipes its disk), set `NEXUS_SECRET` to at least 32 random characters (`python -c "import secrets; print(secrets.token_hex(32))"`); it then wins over the file.
 * `-ExecutionPolicy Bypass` is needed on PCs that only allow signed scripts.
 
 ## Accounts and sign-in
@@ -124,9 +124,18 @@ The workflow tests use a test-only AI stand-in (`server/tests/fake_ai.py`) and r
 8. **Desktop → Implement.** Pick a folder and **Start agent**: it plans milestones on the ticket, writes code and tests, asks before each command, and moves the ticket to Resolved when it finishes.
 9. **Execution + Impact / Digital Twin.** Planned vs. realized impact per metric; the twin's modeled ROI is kept separate from realized numbers.
 
+## Hosting on Render (free tier)
+
+The API (root directory `server`) and the web portal (root directory `web`) also run as two Render web services. The API's build command is `pip install -r requirements.txt` and its start command `uvicorn app.main:app --host 0.0.0.0 --port $PORT`.
+
+* **AI:** the built-in models are a Windows build, so on Render (Linux) they are off and AI status says so. An admin picks a provider such as Google Gemini for each service on **AI Settings** and enters its API key.
+* **Email:** Render's free tier blocks the email ports (25, 465, 587), so on Render Nexus sends email through [Brevo](https://www.brevo.com)'s HTTPS API instead of SMTP (free: 300 emails a day). Set `NEXUS_MAIL_API_KEY` (a Brevo API key) and `NEXUS_MAIL_FROM` (a sender verified in Brevo, e.g. `Nexus IdeaLoop <you@example.com>`); see `server/mail.env.example`. Elsewhere SMTP works as before.
+* **Settings on the API service:** `NEXUS_APP_URL` (the web portal's address, used in emails), `NEXUS_MAIL_API_KEY`, `NEXUS_MAIL_FROM`, and optionally `NEXUS_SECRET` (see above).
+* **Limit:** the free tier's disk is wiped on every restart and deploy, so users, ideas and AI Settings start again from the demo data each time, and everyone is signed out. Setting `NEXUS_SECRET` alone does not keep the data.
+
 ## Known limits
 
 * **Security:** HTTP only (no HTTPS): put Nexus behind an HTTPS reverse proxy before wider use. Sign-in is Nexus's own email + password; there is no company SSO (Entra ID / LDAP) or two-factor sign-in yet, and no self-service "forgot password" (an admin resets it).
-* **Platform:** the scripts are Windows-only; there is no Linux or Docker setup.
+* **Platform:** the scripts are Windows-only; there is no Linux or Docker setup. The server itself also runs on Linux (e.g. [Render](#hosting-on-render-free-tier)), without the built-in models.
 * **Speed on CPU** (i7-1355U): speech-to-text ≈3 s for 12 s of audio, duplicate search under 1 s, a full evaluation 60–90 s (the 4B model writes ≈11 tokens/s). AI jobs run one at a time. An NVIDIA GPU with llama.cpp's CUDA build is roughly 10× faster.
 * **Coding agent:** builds small MVPs in a chosen folder, not changes to large codebases. With a 3B model it sometimes stops without finishing; the files stay and it can be restarted.

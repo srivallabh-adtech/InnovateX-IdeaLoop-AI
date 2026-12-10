@@ -97,7 +97,9 @@ its model when it opens and stops it when it closes. Nothing else needs installi
 
 **No keys, no cloud, no `.env` (by default).** Every model is open source and runs on your machines.
 There are no settings to fill in; the only secret (the server key) is generated on first start and kept
-in `server/.secret`. It signs login tokens and encrypts saved API keys.
+in `server/.secret`. It signs login tokens and encrypts saved API keys. Setting `NEXUS_SECRET` (at least
+32 characters) uses that instead, for hosts whose disk is wiped on every restart; a shorter value stops
+the server with an error.
 
 ### Choosing a provider (AI Settings)
 
@@ -123,7 +125,11 @@ at once, with no restart.
   are sent as structured output; a provider that refuses a schema gets plain JSON mode with the schema in
   the prompt, and Pydantic checks the answer either way. Rate limits (429) and passing errors are retried.
 * **Built-in models only when used.** `runtime.py` downloads and starts only the built-in models that a
-  service is set to. On a server started with `NEXUS_RUNTIME=off` the built-in option is greyed out.
+  service is set to. The built-in models are a Windows build (llama.cpp), so they are off on other systems
+  (e.g. a Linux host such as Render) and on a server started with `NEXUS_RUNTIME=off`. Then the built-in
+  option is greyed out ("Windows servers only" or "switched off on this server"), AI status gives the
+  reason, and AI Settings shows a red notice listing any service still set to built-in, so the admin picks
+  a provider (e.g. Gemini) for it.
 * **Duplicate thresholds** (0.40 / 0.45 / 0.60 in `ai.py`) were tuned for MiniLM. Another embedding model
   may need different values; check with `test_live_ai.py`. Changing the embedding model re-embeds each
   idea the next time it is checked.

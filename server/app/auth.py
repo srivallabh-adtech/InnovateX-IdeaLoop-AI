@@ -40,8 +40,21 @@ PASSWORD_RULES = [
 ]
 
 
-def _load_secret() -> bytes:
-    """Random signing key, created on first start and kept in server/.secret (never in git)."""
+SECRET_MIN = 32
+
+
+def _load_secret(env: str | None = None) -> bytes:
+    """The key that signs login tokens and encrypts saved AI API keys.
+
+    NEXUS_SECRET (at least 32 characters) wins: use it on hosts whose disk is wiped on every deploy or
+    restart (Render, containers), or every redeploy would sign everyone out and make saved API keys
+    unreadable. Otherwise a random key is created on first start and kept in server/.secret (never in git)."""
+    v = (os.environ.get("NEXUS_SECRET", "") if env is None else env).strip()
+    if v:
+        if len(v) < SECRET_MIN:
+            raise SystemExit(f"NEXUS_SECRET must be at least {SECRET_MIN} characters (for example the output of "
+                             "python -c \"import secrets; print(secrets.token_hex(32))\").")
+        return v.encode()
     f = Path(__file__).resolve().parents[1] / ".secret"
     if not f.exists():
         f.write_text(secrets.token_hex(32), encoding="utf-8")
