@@ -105,6 +105,48 @@ Add `-Offline` for `Nexus-Desktop-1.0.0-win-x64-offline.zip` (2.3 GB) with llama
 | `install-server.cmd` / `.ps1` | server, as admin | auto-start, restart, firewall |
 | `build-desktop.ps1` | dev PC | build the employee zip |
 
+## Hosting on Render (or another Linux cloud host)
+
+Render's disk is wiped on every deploy, restart and free-tier spin-down (persistent disks are paid only).
+Nexus keeps SQLite and adds **[Litestream](https://litestream.io)** (open source, Apache-2.0): it streams
+every database change to an S3-compatible bucket within about a second, and on each start the server
+restores the database from it. Users, passwords, ideas, boards and AI Settings survive restarts. Windows
+installs are unchanged and do not use any of this.
+
+**Render settings for the API service** (Root Directory `server`):
+
+| Setting | Value |
+|---|---|
+| Build command | `bash render/build.sh` (installs the packages and Litestream 0.5.20, checked against its SHA-256) |
+| Start command | `bash render/start.sh` |
+
+**Environment variables:**
+
+| Variable | Why |
+|---|---|
+| `NEXUS_BACKUP_BUCKET`, `NEXUS_BACKUP_ENDPOINT`, `NEXUS_BACKUP_KEY_ID`, `NEXUS_BACKUP_SECRET` (and `NEXUS_BACKUP_REGION`, default `auto`) | The bucket for the database backup. Free options: Cloudflare R2 (10 GB free; endpoint `https://<account-id>.r2.cloudflarestorage.com`, region `auto`) or Backblaze B2 (10 GB free; endpoint `https://s3.<region>.backblazeb2.com`, region e.g. `us-west-004`). Create a private bucket and a key that can read and write it. Without these the server still starts, but warns that data is lost on every restart. |
+| `NEXUS_SECRET` = 64 random characters (`python -c "import secrets; print(secrets.token_hex(32))"`) | Signs sign-in tokens and encrypts saved AI API keys. Without it a new key is made on each start: everyone is signed out and saved API keys must be entered again. |
+| `NEXUS_MAIL_API=brevo`, `NEXUS_MAIL_API_KEY`, `NEXUS_MAIL_FROM` | Render's free tier blocks email ports 25, 465 and 587, so Gmail SMTP cannot connect. Brevo (free, 300 emails a day) sends over HTTPS; verify the sender address in Brevo first. Without it, admins see each temporary password once instead. |
+| `NEXUS_APP_URL=https://<your-web>.onrender.com` | The sign-in link in welcome and reset emails. |
+
+Then, as admin in the web portal, open **AI Settings** and choose a provider (e.g. Google Gemini) for text,
+embeddings and speech. The built-in local AI runs only on the Windows server package; on Linux it switches
+itself off and AI Settings shows a red notice until every service uses a provider. Desktop apps can still use
+their **Built-in** agent model.
+
+How the backup behaves (`render/start.sh`, `render/backup.py`):
+* Each start writes to its own folder in the bucket (`nexus/<time>-<instance>/`), because Render runs the old
+  and the new instance side by side during a deploy and Litestream must have only one writer per folder.
+  `nexus/CURRENT` names the folder of the instance that last became healthy; the next start restores from it.
+  Folders unused for 7 days are deleted (the 3 newest are always kept).
+* If the bucket is set but cannot be read, or a restore fails its integrity check, the server does **not**
+  start (so it never runs with an empty database by mistake). On a deploy, Render then keeps the old version.
+* Changes made in the last second before Render kills an instance, or on the old instance during the minute a
+  deploy overlaps, can be lost.
+
+The free tier also sleeps after 15 minutes idle; the first request then takes about a minute (it includes
+the restore).
+
 ## Tests
 
 ```powershell

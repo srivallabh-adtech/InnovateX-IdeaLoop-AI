@@ -1,0 +1,2 @@
+# Render runs these on Linux: keep Unix line endings on every checkout.
+server/render/* text eol=lf

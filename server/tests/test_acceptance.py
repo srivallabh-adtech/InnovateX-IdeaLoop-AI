@@ -638,3 +638,92 @@ def test_analysis_can_be_switched_to_manual(c):
     r = c.post("/api/ideas", headers=emp, json={"title": "Desk booking reminder", "department": "IT", "submit": True,
                                                  "description": "Remind people the day before about the desk they booked."}).json()
     assert r["job"] is not None   # automatic again
+
+
+# ----------------------------------------------------------------- hosting on Linux / cloud (e.g. Render)
+def test_builtin_ai_only_on_windows():
+    from app import runtime
+    assert runtime.runtime_switch("win32", "") == (True, "")
+    on_linux, why = runtime.runtime_switch("linux", "")
+    assert on_linux is False and "Windows" in why and "Linux" in why
+    assert runtime.runtime_switch("linux", "on")[0] is False          # cannot be forced: no Linux build
+    assert runtime.runtime_switch("win32", "off")[0] is False
+
+
+def test_unavailable_builtin_ai_says_what_to_do(c, monkeypatch):
+    from app import runtime
+    monkeypatch.setattr(runtime, "DISABLED_REASON", "only available on a Windows server (this server runs Linux)")
+    nisha = login(c, "nisha@nexus.demo")
+    st = c.get("/api/ai/status").json()
+    assert st["ready"] is False and "AI Settings" in st["mode"] and "Windows" in st["mode"]
+    r = c.post("/api/ask", headers=nisha, json={"question": "Which ideas save time?"})
+    assert r.status_code == 503 and "AI Settings" in r.json()["detail"]
+    s = c.get("/api/admin/ai-settings", headers=nisha).json()
+    assert s["local_available"] is False and "Windows" in s["local_reason"]
+
+
+def test_secret_from_environment(monkeypatch):
+    from app import auth
+    key = "x" * 40
+    assert auth._load_secret(key) == key.encode()
+    with pytest.raises(SystemExit, match="at least 32"):
+        auth._load_secret("too-short")
+    assert len(auth._load_secret("")) >= 32               # no variable: the server/.secret file, as before
+
+
+def test_email_over_https_api(c, monkeypatch):
+    nisha = login(c, "nisha@nexus.demo")
+    calls = []
+
+    class Resp:
+        def __init__(self, code, body): self.status_code, self._b, self.text = code, body, str(body)
+        def json(self): return self._b
+    answer = {"r": Resp(201, {"messageId": "1"})}
+    monkeypatch.setattr(mailer.httpx, "post", lambda url, **kw: calls.append((url, kw)) or answer["r"])
+    mailer.MAIL_ENV.write_text("NEXUS_MAIL_API=brevo\nNEXUS_MAIL_FROM=Nexus <me@gmail.com>\n"
+                               "NEXUS_SMTP_HOST=smtp.gmail.com\nNEXUS_SMTP_USER=me@gmail.com\nNEXUS_SMTP_PASSWORD=x\n", encoding="utf-8")
+    try:
+        st = c.get("/api/admin/email-status", headers=nisha).json()   # API chosen, key missing: not on yet
+        assert st["smtp_configured"] is False and st["waiting_for_password"] and st["method"] == "brevo"
+        mailer.MAIL_ENV.write_text(mailer.MAIL_ENV.read_text() + "NEXUS_MAIL_API_KEY=xkeysib-test\n", encoding="utf-8")
+        st = c.get("/api/admin/email-status", headers=nisha).json()
+        assert st["smtp_configured"] is True and st["host"] == "Brevo (HTTPS API)" and "key" not in str(st).lower().replace("api_key", "")
+        out = c.post("/api/admin/users", headers=nisha, json={"name": "Api Mail", "email": "api.mail@nexus.demo", "role": "employee"}).json()
+        assert out["delivery"] == "sent" and "temporary_password" not in out       # emailed, not shown
+        url, kw = calls[-1]
+        assert url == "https://api.brevo.com/v3/smtp/email" and kw["headers"]["api-key"] == "xkeysib-test"
+        assert kw["json"]["sender"] == {"name": "Nexus", "email": "me@gmail.com"} and kw["json"]["to"] == [{"email": "api.mail@nexus.demo"}]
+        assert "Temporary password" in kw["json"]["textContent"]
+        # a sender the service has not verified: explained, and the admin sees the password instead
+        answer["r"] = Resp(400, {"code": "invalid_parameter", "message": "sender is not valid"})
+        r = c.post("/api/admin/email-test", headers=nisha, json={"to": "x@nexus.demo"}).json()
+        assert r["delivery"] == "failed" and "Verify that address" in r["error"]
+        # Resend uses a Bearer key and a "from" string
+        mailer.MAIL_ENV.write_text("NEXUS_MAIL_API=resend\nNEXUS_MAIL_API_KEY=re_test\nNEXUS_MAIL_FROM=Nexus <me@x.io>\n", encoding="utf-8")
+        answer["r"] = Resp(200, {"id": "1"})
+        assert c.post("/api/admin/email-test", headers=nisha, json={"to": "y@nexus.demo"}).json()["delivery"] == "sent"
+        url, kw = calls[-1]
+        assert url == "https://api.resend.com/emails" and kw["headers"]["Authorization"] == "Bearer re_test" and kw["json"]["from"] == "Nexus <me@x.io>"
+        mailer.MAIL_ENV.write_text("NEXUS_MAIL_API=sendgrid\n", encoding="utf-8")
+        assert c.get("/api/admin/email-status", headers=nisha).json()["unknown_api"] == "sendgrid"
+    finally:
+        mailer.MAIL_ENV.unlink()
+
+
+def test_render_backup_choice():
+    """render/backup.py: which Litestream backup folder a fresh Render start restores, and which are tidied."""
+    import importlib.util
+    from pathlib import Path
+    from datetime import datetime, timedelta, timezone
+    spec = importlib.util.spec_from_file_location("render_backup", Path(__file__).resolve().parents[1] / "render" / "backup.py")
+    b = importlib.util.module_from_spec(spec); spec.loader.exec_module(b)
+    now = datetime(2026, 12, 10, tzinfo=timezone.utc)
+    gens = {"old": now - timedelta(days=30), "b": now - timedelta(minutes=1), "c": now - timedelta(minutes=5)}
+    assert b.latest({}) == ""                                  # empty bucket: start with a new database
+    assert b.latest(gens) == "b"                               # no CURRENT yet: the newest files
+    assert b.latest(gens, pointer="c") == "c"                  # CURRENT wins over a late write by an old instance
+    assert b.latest(gens, pointer="gone") == "b"               # CURRENT folder missing: fall back
+    gens.update({"x": now - timedelta(days=20), "y": now - timedelta(days=10)})
+    gone = set(b.to_delete(gens, keep={"new", "c"}, keep_days=7, now=now))
+    assert gone == {"old", "x"}                                # the 3 newest (b, c, y) and kept folders stay
+    assert set(b.to_delete(gens, keep={"old"}, keep_days=7, now=now)) == {"x"}

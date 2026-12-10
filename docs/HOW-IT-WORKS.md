@@ -123,7 +123,13 @@ at once, with no restart.
   are sent as structured output; a provider that refuses a schema gets plain JSON mode with the schema in
   the prompt, and Pydantic checks the answer either way. Rate limits (429) and passing errors are retried.
 * **Built-in models only when used.** `runtime.py` downloads and starts only the built-in models that a
-  service is set to. On a server started with `NEXUS_RUNTIME=off` the built-in option is greyed out.
+  service is set to. The bundled llama.cpp is a Windows build, so on any other OS (e.g. Render, Linux)
+  and on a server started with `NEXUS_RUNTIME=off` the built-in models stay off (`runtime.runtime_switch`):
+  nothing is downloaded, the built-in option is greyed out, AI Settings shows a red notice while a service
+  still points at it, and AI errors tell the admin to choose a provider there.
+* **Cloud hosting** (README, "Hosting on Render"): `NEXUS_SECRET` replaces `server/.secret` (hosts whose
+  disk is wiped on each deploy), `render/start.sh` restores SQLite from a Litestream backup in an S3-compatible bucket and streams every change back to it, and email can go
+  through an HTTPS API (`NEXUS_MAIL_API=brevo|resend`, `mailer._send_api`) where SMTP ports are blocked.
 * **Duplicate thresholds** (0.40 / 0.45 / 0.60 in `ai.py`) were tuned for MiniLM. Another embedding model
   may need different values; check with `test_live_ai.py`. Changing the embedding model re-embeds each
   idea the next time it is checked.

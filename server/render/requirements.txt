@@ -1,0 +1,2 @@
+# Extra packages for hosting on Render (Linux). Installed by render/build.sh only, never on Windows.
+boto3>=1.35               # lists and tidies the database backups in the S3-compatible bucket (Apache-2.0)

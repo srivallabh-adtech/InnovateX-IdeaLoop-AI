@@ -1,0 +1,14 @@
+# Litestream (open source, Apache-2.0, https://litestream.io): streams every change of the SQLite
+# database to an S3-compatible bucket and restores it when Render starts the server on a fresh disk.
+# Values come from the environment (Litestream expands ${VAR}); render/start.sh sets them.
+dbs:
+  - path: ${NEXUS_DB}
+    replica:
+      type: s3
+      bucket: ${NEXUS_BACKUP_BUCKET}
+      path: ${NEXUS_BACKUP_PREFIX}/${NEXUS_BACKUP_GENERATION}
+      endpoint: ${NEXUS_BACKUP_ENDPOINT}
+      region: ${NEXUS_BACKUP_REGION}
+      access-key-id: ${NEXUS_BACKUP_KEY_ID}
+      secret-access-key: ${NEXUS_BACKUP_SECRET}
+      sync-interval: 1s

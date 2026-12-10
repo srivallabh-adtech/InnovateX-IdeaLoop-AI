@@ -221,7 +221,7 @@ def _unready_hint(service: str) -> str:
         return f"no {name} API key is set on AI Settings"
     st = runtime.state
     if not runtime.ENABLED:
-        return "the built-in AI runtime is disabled (NEXUS_RUNTIME=off); choose a provider on AI Settings"
+        return f"the built-in AI is {runtime.DISABLED_REASON}; an admin must choose a provider (e.g. Gemini) on AI Settings"
     if st["phase"] == "downloading":
         return f"the built-in AI is still downloading ({st['detail']}, {st['progress'] or 0}%)"
     if st["phase"] in ("loading", "idle", "restarting"):
