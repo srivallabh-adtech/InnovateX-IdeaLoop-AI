@@ -5,10 +5,12 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src http: https: ws: wss:; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; media-src 'self' blob:" />
   <title>Nexus Desktop</title>
   <link rel="stylesheet" href="styles.css" />
+  <script src="theme.js"></script>
 </head>
 <body>
   <!-- connect / persona -->
   <section id="login" class="screen">
+    <button class="theme-fab" data-theme-toggle type="button"></button>
     <div class="login-card panel corners">
       <div class="logo"><div class="orb"></div><div><b>NEXUS</b><small>DESKTOP · IDEALOOP AI</small></div></div>
       <label for="server">Nexus server (API address)</label>
@@ -28,6 +30,7 @@
 
   <!-- first sign-in (temporary password) or a voluntary password change -->
   <section id="pwc" class="screen hidden">
+    <button class="theme-fab" data-theme-toggle type="button"></button>
     <form class="login-card panel corners" id="pwc-form" novalidate>
       <div class="logo"><div class="orb"></div><div><b id="pwc-title">Choose your password</b><small id="pwc-sub">FINISH SETTING UP YOUR ACCOUNT</small></div></div>
       <div class="field" id="fp-cur"><label for="pw-cur" id="pw-cur-label">Temporary password (from your email)</label><div class="pw-row"><input id="pw-cur" type="password" autocomplete="current-password" maxlength="200" /><button type="button" class="btn ghost eye" data-eye="pw-cur,pw-new,pw-new2" title="Show passwords">👁</button></div><div class="field-msg"><span class="msg"></span></div></div>
@@ -46,32 +49,36 @@
       <nav>
         <button data-tab="capture" class="active">✦ Capture idea</button>
         <button data-tab="mine">◎ My ideas <span id="mine-badge" class="pill hidden"></span></button>
+        <button data-tab="board">▦ My board <span id="board-badge" class="pill hidden"></span></button>
         <button data-tab="agent">⚙ Implement <span id="agent-badge" class="pill hidden"></span></button>
       </nav>
       <div class="status">
         <div><span>Server</span><span id="srv-state" class="bad">offline</span></div>
         <div><span>Server AI</span><span id="ai-state">-</span></div>
-        <div><span>Built-in AI</span><span id="agent-model">-</span></div>
+        <div><span>Agent AI</span><span id="agent-model">-</span></div>
         <div id="lai-bar" class="lai-bar hidden"><i></i></div>
       </div>
-      <div class="me"><div id="me-avatar" class="avatar"></div><div><div id="me-name"></div><div id="me-role" class="tiny hud"></div><div id="me-session" class="tiny muted"></div></div><button id="chpw" title="Change password">🔑</button><button id="logout" title="Sign out">⎋</button></div>
+      <div class="me"><div id="me-avatar" class="avatar"></div><div><div id="me-name"></div><div id="me-role" class="tiny hud"></div><div id="me-session" class="tiny muted"></div></div><button id="theme" data-theme-toggle type="button"></button><button id="chpw" title="Change password">🔑</button><button id="logout" title="Sign out">⎋</button></div>
     </aside>
 
     <main>
       <!-- CAPTURE -->
       <div id="tab-capture" class="tab">
-        <header><h1>Capture an idea</h1><p class="muted">Speak it, type it, or drop a spreadsheet. Nexus checks for duplicates while you type and scores it in seconds.</p></header>
+        <header><h1 id="capture-title">Capture an idea</h1><p class="muted">Speak it, type it, or drop a spreadsheet. Nexus checks for duplicates while you type and scores it in seconds.</p></header>
         <div class="grid2">
           <div class="panel pad">
+            <div id="edit-banner" class="edit-banner row gap between hidden"><span id="edit-banner-text"></span><button id="edit-cancel" class="btn ghost sm">Cancel editing</button></div>
             <div class="row gap toolbar">
               <button id="mic" class="mic" title="Hold to talk / click to toggle"><span class="mic-dot"></span><span id="mic-label">Speak your idea</span></button>
               <button id="excel" class="btn ghost">⇪ Import Excel / CSV</button><button id="excel-template" class="btn ghost" title="An Excel file that checks every rule while you type">⤓ Download template</button>
+              <button id="voice-replies" class="btn ghost" type="button" title="After you speak, Nexus answers out loud: what it understood, the pre-score, similar ideas and tips">🔊 Voice replies: on</button>
+              <select id="voice-name" class="voice-name hidden" title="The voice Nexus answers with (Windows voices on this PC)"></select>
             </div>
             <div id="transcript" class="transcript hidden"></div>
-            <div class="field" data-f="title"><label for="f-title">Title <span class="req">*</span></label><input id="f-title" maxlength="200" placeholder="A short name for the idea" /><div class="field-msg"><span class="msg"></span><span class="count"></span></div></div>
+            <div class="field" data-f="title"><label for="f-title">Title <span class="req">*</span></label><div class="with-mic"><input id="f-title" maxlength="200" placeholder="A short name for the idea" /><button type="button" class="fmic" data-for="title" title="Dictate the title: click, speak, click again"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v5"/></svg></button></div><div class="field-msg"><span class="msg"></span><span class="count"></span></div></div>
             <div class="field" data-f="department"><label for="f-dept">Department</label><input id="f-dept" maxlength="40" placeholder="Empty = your own department" /><div class="field-msg"><span class="msg"></span><span class="count"></span></div></div>
-            <div class="field" data-f="description"><label for="f-desc">Description <span class="req">*</span></label><textarea id="f-desc" rows="6" maxlength="5000" placeholder="What problem, for whom, and what would you build?"></textarea><div class="field-msg"><span class="msg"></span><span class="count"></span></div></div>
-            <div class="field" data-f="expected_impact"><label for="f-impact">Expected impact</label><input id="f-impact" maxlength="1000" placeholder="Quantify: hours saved, % faster, incidents avoided..." /><div class="field-msg"><span class="msg"></span><span class="count"></span></div></div>
+            <div class="field" data-f="description"><label for="f-desc">Description <span class="req">*</span></label><div class="with-mic area"><textarea id="f-desc" rows="6" maxlength="5000" placeholder="What problem, for whom, and what would you build?"></textarea><button type="button" class="fmic" data-for="description" title="Dictate the description (added at the end): click, speak, click again"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v5"/></svg></button></div><div class="field-msg"><span class="msg"></span><span class="count"></span></div></div>
+            <div class="field" data-f="expected_impact"><label for="f-impact">Expected impact</label><div class="with-mic"><input id="f-impact" maxlength="1000" placeholder="Quantify: hours saved, % faster, incidents avoided..." /><button type="button" class="fmic" data-for="expected_impact" title="Dictate the expected impact (added at the end): click, speak, click again"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v5"/></svg></button></div><div class="field-msg"><span class="msg"></span><span class="count"></span></div></div>
             <div class="row end gap actions"><span class="tiny muted" style="margin-right:auto"><span class="req">*</span> required · Ctrl+Enter submits</span><button id="save-draft" class="btn ghost">Save draft</button><button id="submit" class="btn">Submit + analyze ⏎</button></div>
           </div>
           <div class="stack">
@@ -89,6 +96,20 @@
         <div class="grid-mine"><div id="mine-list" class="list"></div><div id="mine-detail" class="panel pad detail"><p class="muted">Select an idea.</p></div></div>
       </div>
 
+      <!-- BOARD: approved ideas are user stories, each with its own tasks -->
+      <div id="tab-board" class="tab hidden">
+        <header><h1>My board</h1><p class="muted">Your approved ideas as user stories. Click a story to see its tasks and add, edit or delete them.</p></header>
+        <div class="grid-board">
+          <div id="board-cols" class="board-cols"></div>
+          <div id="story" class="panel pad detail">
+            <div id="story-head"><p class="muted">Select a story.</p></div>
+            <div id="story-tasks" class="tasks"></div>
+            <div id="story-add" class="row gap hidden"><input id="task-new" maxlength="200" placeholder="Add a task, e.g. Write the masking rules" /><button id="task-add" class="btn">＋ Add</button></div>
+            <p id="story-note" class="tiny muted hidden">The first tasks come from the AI's MVP scope and next steps. Rename, add or delete them freely.</p>
+          </div>
+        </div>
+      </div>
+
       <!-- AGENT -->
       <div id="tab-agent" class="tab hidden">
         <header><h1>Implement approved ideas</h1><p class="muted">Approved ideas assigned to you. Pick a workspace folder and the Nexus agent plans, writes code, runs tests and updates the board as it goes.</p></header>
@@ -98,9 +119,11 @@
             <div class="row between"><div><div class="hud-title" id="agent-title">No ticket selected</div><div class="tiny muted" id="agent-ws"></div></div>
               <div class="row gap"><label class="tiny row gap"><input type="checkbox" id="autorun" /> auto-run commands</label><button id="agent-folder" class="btn ghost" disabled>Choose folder</button><button id="agent-start" class="btn" disabled>▶ Start agent</button><button id="agent-stop" class="btn danger hidden">■ Stop</button></div></div>
             <div class="row between tiny muted" style="margin-top:8px"><span id="lai-note"></span>
-              <label class="row gap">Agent model <select id="agent-ai"><option value="builtin">Built-in (on this PC, offline)</option><option value="server">Nexus server (Qwen3-4B on the server)</option></select></label></div>
+              <label class="row gap">Agent model <select id="agent-ai"><option value="server">Nexus server</option><option value="builtin">Built-in (on this PC, offline; downloads ~2 GB once)</option></select></label></div>
             <div id="plan" class="plan hidden"></div>
             <div id="console" class="console"></div>
+            <div id="agent-instr" class="tiny muted hidden"></div>
+            <div class="row gap agent-prompt"><input id="agent-msg" maxlength="2000" disabled placeholder="Select a ticket first" /><button id="agent-send" class="btn" disabled>Send</button></div>
           </div>
         </div>
       </div>

@@ -9,8 +9,8 @@ import { PageHeader } from "@/components/Shell";
 import { Badge, Button, Empty, Panel, ScoreRing, Spinner, Stat, StatusPill } from "@/components/ui";
 import { ago, api, money } from "@/lib/api";
 
-const TT = { contentStyle: { background: "#070c16", border: "1px solid #22d3ee44", borderRadius: 10, fontSize: 12 }, labelStyle: { color: "#94a3b8" }, cursor: { fill: "#22d3ee0d" } };
-const AX = { stroke: "#475569", fontSize: 11, tickLine: false, axisLine: false } as const;
+const TT = { contentStyle: { background: "var(--chart-tip-bg)", border: "1px solid var(--chart-tip-border)", borderRadius: 10, fontSize: 12 }, labelStyle: { color: "var(--chart-label)" }, cursor: { fill: "#22d3ee0d" } };
+const AX = { stroke: "var(--chart-axis)", fontSize: 11, tickLine: false, axisLine: false } as const;
 const PIE = ["#38bdf8", "#22d3ee", "#fbbf24", "#64748b", "#f87171", "#34d399", "#a78bfa", "#6ee7b7", "#94a3b8"];
 const KIND_ICON: Record<string, any> = { ai: Cpu, status: CheckCircle2, ticket: Rocket, overlap: GitMerge, fusion: Sparkles, agent: Bot, submission: Lightbulb };
 
@@ -73,7 +73,7 @@ export default function CommandCenter() {
         <Panel title="Innovation health" corners>
           <div className="flex flex-col items-center py-2">
             <div className="relative">
-              <svg width="190" height="190" className="absolute inset-0 spin-slow"><circle cx="95" cy="95" r="90" fill="none" stroke="#22d3ee" strokeOpacity=".25" strokeDasharray="2 8" /></svg>
+              <svg width="190" height="190" className="absolute inset-0 spin-slow"><circle cx="95" cy="95" r="90" fill="none" stroke="var(--color-hud)" strokeOpacity=".25" strokeDasharray="2 8" /></svg>
               <div className="p-[15px]"><ScoreRing value={k.innovation_health} size={160} stroke={10} label="health index" /></div>
             </div>
             <div className="mt-3 grid w-full grid-cols-2 gap-2 text-center text-[11px]">
@@ -107,7 +107,7 @@ export default function CommandCenter() {
                 <linearGradient id="g1" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#22d3ee" stopOpacity={0.5} /><stop offset="100%" stopColor="#22d3ee" stopOpacity={0} /></linearGradient>
                 <linearGradient id="g2" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#a78bfa" stopOpacity={0.5} /><stop offset="100%" stopColor="#a78bfa" stopOpacity={0} /></linearGradient>
               </defs>
-              <CartesianGrid stroke="#16223a" vertical={false} />
+              <CartesianGrid stroke="var(--chart-grid)" vertical={false} />
               <XAxis dataKey="date" {...AX} tickFormatter={(x) => x.slice(5)} /><YAxis {...AX} allowDecimals={false} />
               <Tooltip {...TT} /><Legend wrapperStyle={{ fontSize: 11 }} />
               <Area type="monotone" dataKey="submitted" stroke="#22d3ee" fill="url(#g1)" strokeWidth={2} />
@@ -121,7 +121,7 @@ export default function CommandCenter() {
         <Panel title="Departments · ideas & avg score">
           <ResponsiveContainer width="100%" height={230}>
             <BarChart data={d.departments} margin={{ left: -20 }}>
-              <CartesianGrid stroke="#16223a" vertical={false} />
+              <CartesianGrid stroke="var(--chart-grid)" vertical={false} />
               <XAxis dataKey="department" {...AX} /><YAxis yAxisId="s" {...AX} domain={[0, 100]} /><YAxis yAxisId="n" orientation="right" {...AX} allowDecimals={false} />
               <Tooltip {...TT} /><Legend wrapperStyle={{ fontSize: 11 }} />
               <Bar yAxisId="n" dataKey="ideas" fill="#22d3ee" radius={[4, 4, 0, 0]} barSize={14} />
@@ -143,7 +143,7 @@ export default function CommandCenter() {
           {impactChart.length ? (
             <ResponsiveContainer width="100%" height={230}>
               <BarChart data={impactChart} margin={{ left: -20 }}>
-                <CartesianGrid stroke="#16223a" vertical={false} />
+                <CartesianGrid stroke="var(--chart-grid)" vertical={false} />
                 <XAxis dataKey="name" {...AX} tick={{ fontSize: 9 }} /><YAxis {...AX} />
                 <Tooltip {...TT} /><Legend wrapperStyle={{ fontSize: 11 }} />
                 <Bar dataKey="baseline" fill="#475569" radius={[4, 4, 0, 0]} />

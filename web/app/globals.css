@@ -20,7 +20,7 @@
 html, body { height: 100%; }
 body {
   background: var(--color-ink-950);
-  color: #dbe7f5;
+  color: var(--body-tx);
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
 }
@@ -73,11 +73,11 @@ body {
 .spin-slow { animation: spin-slow 18s linear infinite; transform-origin: center; }
 
 input, textarea, select {
-  background: rgba(3, 6, 12, 0.7);
+  background: var(--field-bg);
   border: 1px solid var(--color-ink-600);
   border-radius: 10px;
   padding: 8px 12px;
-  color: #e6f0fb;
+  color: var(--field-tx);
   outline: none;
   transition: border-color 0.15s, box-shadow 0.15s;
 }
@@ -93,3 +93,73 @@ input[type="range"] { padding: 0; border: none; background: transparent; accent-
 
 /* inline validation: red outline on the input of a field with an error */
 .field-invalid input, .field-invalid textarea { border-color: rgb(248 113 113 / 0.8) !important; box-shadow: 0 0 0 3px rgb(248 113 113 / 0.12); }
+
+/* ---------------------------------------------------------------- light / dark
+   The same classes in both themes: the light theme swaps the palette variables that Tailwind's
+   utilities read (text-slate-*, bg-ink-*, text-white, text-hud...), plus the custom classes above.
+   <html data-theme> is set before the first paint by the script in app/layout.tsx. */
+:root {
+  color-scheme: dark;
+  --body-tx: #dbe7f5;
+  --field-bg: rgba(3, 6, 12, 0.7);
+  --field-tx: #e6f0fb;
+  --chart-grid: #16223a;     /* chart grid lines, ring tracks */
+  --chart-axis: #475569;
+  --chart-label: #94a3b8;
+  --chart-tip-bg: #070c16;
+  --chart-tip-border: #22d3ee44;
+  --graph-label: #cbd5e1;    /* galaxy node labels */
+  --graph-selected: #ffffff;
+  --graph-glow: #0e172988;  /* soft glow behind the galaxy */
+}
+html[data-theme="light"] {
+  color-scheme: light;
+  --color-ink-950: #eef2f7;  /* page */
+  --color-ink-900: #ffffff;  /* cards, inputs */
+  --color-ink-850: #f8fafc;
+  --color-ink-800: #eef2f7;  /* hover */
+  --color-ink-700: #dde3ec;  /* borders, bars */
+  --color-ink-600: #c5cfdc;
+  --color-slate-100: #0b1220;
+  --color-slate-200: #172033;
+  --color-slate-300: #2b3648;
+  --color-slate-400: #475569;
+  --color-slate-500: #5b6b80;
+  --color-slate-600: #8492a6;
+  --color-white: #0b1220;    /* headings: "text-white" means "strongest text" */
+  --color-hud: #0e7490;      /* accents darkened for contrast on white */
+  --color-hud-dim: #155e75;
+  --color-ok: #047857;
+  --color-warn: #b45309;
+  --color-bad: #dc2626;
+  --color-violet: #6d28d9;
+  --body-tx: #0f172a;
+  --field-bg: #ffffff;
+  --field-tx: #0f172a;
+  --chart-grid: #e2e8f0;
+  --chart-axis: #64748b;
+  --chart-label: #475569;
+  --chart-tip-bg: #ffffff;
+  --chart-tip-border: #0e749044;
+  --graph-label: #1e293b;
+  --graph-selected: #0f172a;
+  --graph-glow: #0e749412;
+}
+html[data-theme="light"] .hud-bg {
+  background:
+    radial-gradient(1200px 600px at 75% -10%, rgba(14, 116, 144, 0.08), transparent 60%),
+    radial-gradient(900px 500px at -10% 110%, rgba(109, 40, 217, 0.05), transparent 60%),
+    linear-gradient(rgba(14, 116, 144, 0.04) 1px, transparent 1px) 0 0 / 40px 40px,
+    linear-gradient(90deg, rgba(14, 116, 144, 0.04) 1px, transparent 1px) 0 0 / 40px 40px,
+    var(--color-ink-950);
+}
+html[data-theme="light"] .panel {
+  background: #ffffff;
+  border-color: #d5dde8;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05), 0 10px 30px -18px rgba(15, 23, 42, 0.25);
+}
+html[data-theme="light"] .panel-corners::before, html[data-theme="light"] .panel-corners::after { border-color: rgba(14, 116, 144, 0.6); }
+html[data-theme="light"] .hud-title { color: var(--color-hud); }
+html[data-theme="light"] .glow-text { text-shadow: none; }
+html[data-theme="light"] .scan-line::after { background: linear-gradient(180deg, transparent, rgba(14, 116, 144, 0.05), transparent); }
+html[data-theme="light"] input:focus, html[data-theme="light"] textarea:focus, html[data-theme="light"] select:focus { box-shadow: 0 0 0 3px rgba(14, 116, 144, 0.15); }

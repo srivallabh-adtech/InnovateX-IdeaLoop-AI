@@ -15,7 +15,7 @@ through the system. Everything described here is in this repository and is free 
  │    text)                 │        │    Kanban, graph, twin,   │
  │  - my ideas              │        │    execution & impact     │
  │  - coding agent          │        │                           │
- │  - built-in AI (3B coder)│        │                           │
+ │  - optional built-in AI  │        │                           │
  └────────────┬─────────────┘        └─────────────┬─────────────┘
               │  HTTP /api/*  +  WebSocket /ws      │  (same API)
               └──────────────────┬──────────────────┘
@@ -90,7 +90,7 @@ Python only does arithmetic (the weighted total, ROI maths) and enforces the wor
 | Part | Folder | Contents | How it gets there |
 |---|---|---|---|
 | Server | `server/runtime/` | `llama/` (llama-server), `models/` (Qwen3-4B, MiniLM, `whisper-small.en/`), `logs/`, `manifest.json` | `setup.ps1` (or the API's first start) downloads each file once and checks its SHA-256 (`server/app/runtime.py`) |
-| Desktop | `desktop/runtime/` → inside the app | `llama/` (llama-server + the DLLs it needs), `models/` (Qwen2.5-Coder-3B), `manifest.json` | `npm run dist` runs `fetch-ai.js`, then packs the folder into the app; employee PCs download nothing |
+| Desktop | `desktop/runtime/` → inside the app | `llama/` (llama-server + the DLLs it needs), `models/` (Qwen2.5-Coder-3B), `manifest.json` | `npm run dist:offline` runs `fetch-ai.js` and packs the folder into the app. The standard build (`npm run dist`) ships only `manifest.json`; picking *Built-in* downloads the rest once into `%APPDATA%\Nexus Desktop\runtime` |
 
 The server starts its two model processes itself and restarts them if they crash; the desktop app starts
 its model when it opens and stops it when it closes. Nothing else needs installing.
@@ -128,7 +128,8 @@ at once, with no restart.
   may need different values; check with `test_live_ai.py`. Changing the embedding model re-embeds each
   idea the next time it is checked.
 * **Privacy.** A service set to a provider sends idea text (or voice recordings) to that provider.
-* The desktop app's built-in model (coding agent, voice fallback) is not affected.
+* The desktop app follows these settings too: its coding agent uses the server's text model by default
+  (`/api/agent/chat`), so the API key never leaves the server. Its own built-in model is optional (section 6).
 
 **Accurate answers.** Every AI call asks for JSON that matches a fixed schema, and llama.cpp
 *forces* the output to match it (grammar-constrained decoding). So the AI cannot return a missing
@@ -164,10 +165,16 @@ Desktop app                          Server                                  Des
                                                                               9. if idea is empty (server
                                                                                  AI busy/offline): the
                                                                                  built-in 3B model fills
-                                                                                 the form on this PC
+                                                                                 the form if it is already
+                                                                                 running on this PC; else
+                                                                                 the transcript goes into
+                                                                                 the description
                                                                              10. you review, edit, submit
 ```
 
+* **One field at a time:** the 🎤 inside Title, Description and Expected impact sends the recording with
+  `structure=false`: only speech-to-text, no text model, so it is quick and uses no AI quota. Title is
+  replaced; Description and Impact get the words added at the end. Duplicates and pre-score then update as after typing.
 * Code: server `server/app/main.py` (`/api/speech/transcribe`, `_decode_audio`); desktop
   `desktop/renderer/app.js` (record button) and `desktop/localai.js` (`structure`).
 * The audio never leaves your network: Whisper runs inside the Nexus server and the temp file is
@@ -199,7 +206,8 @@ Desktop app                          Server                                  Des
 | In Progress, Implemented | if author or ticket assignee | ✓ | ✓ |
 | Close a ticket | – | – | ✓ |
 | Edit an idea's text (new revision), before approval/rejection | own ideas only | – | ✓ |
-| Re-run analysis, save digital-twin assumptions, confirm/dismiss overlap links | own ideas only | ✓ | ✓ |
+| Re-run analysis, confirm/dismiss overlap links | own ideas only | ✓ | ✓ |
+| Save an idea's ROI (digital twin) | – | – | ✓ |
 | Milestones, impact numbers, agent notes on an approved idea | if author or ticket assignee | ✓ | ✓ |
 | Ask AI about the portfolio | – | ✓ | ✓ |
 | AI Settings (providers, API keys) | – | – | ✓ |
@@ -260,6 +268,9 @@ Needs Revision, Parked and Rejected require a written reason, which is posted to
 
 1. Desktop/web → `POST /api/ideas` (or `/submit` for a draft). The server saves it and returns **202**
    at once with a job id; the AI work happens in the background.
+   **Drafts are not analysed automatically** (saving or editing a draft uses no AI time or tokens). They are
+   analysed when submitted, or earlier on request: **Analyze with AI** in the desktop's My ideas, **Analyze**
+   on the web idea page (`POST /api/ideas/{id}/analyze`). A draft's failed analysis is not retried on its own.
 2. **Worker** (`services.py`, `run_analyze`) picks the job:
    1. **Embedding**: MiniLM turns the idea into a vector.
    2. **Duplicate search**: compare with every other idea's vector (cosine similarity); the 5 closest
@@ -274,9 +285,11 @@ Needs Revision, Parked and Rejected require a written reason, which is posted to
    5. **Weighted total** (Python arithmetic, `ai.py` `CRITERIA`): business impact 30 %, technical
       feasibility 25 %, cost efficiency 20 %, strategic alignment 15 %, risk manageability 10 %,
       giving 0–100.
-   6. **Digital twin** starting assumptions (hours saved, people, cost...) proposed by the AI, only if
-      the idea has none yet.
-   7. **Suggestions**: Qwen3-4B proposes a better title, description and impact.
+   6. **Suggestions**: Qwen3-4B proposes a better title, description and impact.
+
+   The analysis does **not** set the ROI (digital twin): an admin enters those numbers on the Digital
+   Twin page. Its **Ask AI** button can propose a first guess, only when clicked, and nothing is
+   stored until the admin saves.
 3. Each finished step is pushed over the **WebSocket** so the desktop and web update live.
 4. A reviewer/admin opens it in the **Review Queue**, reads the AI view, and decides.
 
@@ -336,16 +349,23 @@ each goes through the normal AI analysis.
 
 ## 6. The desktop app
 
-Electron app (`desktop/`). `npm run dist` produces `desktop/dist/Nexus-Desktop-1.0.0-win-x64-offline.zip` (2.3 GB, AI included): unzip it anywhere and run `Nexus Desktop.exe`; no install, no download. It is a zip rather than a setup.exe because Windows installers (NSIS) cannot hold the 2 GB model. Only one copy runs at a time: opening it again brings the open window to the front.
+Electron app (`desktop/`). Two builds, both a zip: unzip it anywhere and run `Nexus Desktop.exe`, no install:
+
+| Build | Command | File | AI |
+|---|---|---|---|
+| **Standard** (default) | `npm run dist` | `desktop/dist/Nexus-Desktop-1.0.0-win-x64.zip`, ~150 MB | the Nexus server's AI (AI Settings); *Built-in* downloads ~2 GB once if picked |
+| **Offline** | `npm run dist:offline` | `desktop/dist/Nexus-Desktop-1.0.0-win-x64-offline.zip`, ~2.3 GB | llama.cpp + Qwen2.5-Coder-3B inside; *Built-in* works with no download |
+
+The offline build is a zip rather than a setup.exe because Windows installers (NSIS) cannot hold the 2 GB model. Only one copy runs at a time: opening it again brings the open window to the front.
 
 | Tab | What it does | Server calls |
 |---|---|---|
 | **Capture idea** | type, speak or import Excel; live duplicates + AI pre-score; save draft or submit | `/ideas`, `/similar/preview`, `/score/preview`, `/speech/transcribe`, `/import/*` |
-| **My ideas** | your ideas, status, score, AI suggestions; apply suggestions as a new revision; resubmit | `/ideas?mine`, `/ideas/{id}`, `/apply-suggestions`, `/submit` |
+| **My ideas** | your ideas, status, score, AI suggestions; apply suggestions as a new revision; **Edit** (opens Capture idea filled in, with duplicates and pre-score; saving makes a new revision); **Analyze with AI** for drafts; submit / resubmit | `/ideas?mine`, `/ideas/{id}`, `/apply-suggestions`, `/submit` |
 | **Implement** | for your **approved** ideas: the coding agent builds an MVP on your PC | `/tickets`, `/milestones`, `/agent-log`, `/ideas/{id}/decision` |
 
-The sidebar shows **Server AI** (the server's models) and **Built-in AI** (this PC's 3B model, shipped
-inside the app; it shows "ready" a few seconds after the app opens).
+The sidebar shows **Server AI** (the server's text model, e.g. `gemini-3.8-flash`) and **Agent AI** (the
+model the coding agent uses: the server's, or this PC's 3B model and its download/loading progress).
 
 ### The coding agent (`desktop/agent.js`)
 
@@ -369,8 +389,11 @@ inside the app; it shows "ready" a few seconds after the app opens).
    Every plan and action is forced into a fixed JSON schema (3-6 buildable milestones; only the
    7 known tools), so the board, the screen and the agent always agree on the milestone list.
 
-**Which model.** *Built-in* (default): Qwen2.5-Coder-3B on this PC, private, no server load.
-*Server*: uses `/api/agent/chat` (the server's Qwen3-4B).
+**Which model** (Implement tab, *Agent model*). *Nexus server* (default): `/api/agent/chat`, i.e. the text
+model the admin chose on **AI Settings** (Gemini, OpenAI, Claude via OpenRouter, ... or the server's own
+Qwen3-4B). API keys stay on the server; nothing is downloaded on the PC. *Built-in*: Qwen2.5-Coder-3B on
+this PC, private, works offline; it starts only when picked (the standard build downloads it once, ~2 GB).
+The choice is saved per PC in `%APPDATA%\Nexus Desktop\settings.json` (`agentAI`).
 
 ---
 
@@ -387,7 +410,7 @@ because AI steps can take longer than the default 30 s).
 | **Idea Explorer** (`/ideas`) | all | search and filter every idea; idea page with AI evaluation, boardroom view, history, comments, similar ideas |
 | **Review Queue** (`/review`) | reviewer, admin | ideas waiting for a decision, sorted by AI score, with decision buttons and reasons |
 | **Galaxy + Fusion** (`/galaxy`) | all | graph of how ideas relate (duplicate, complementary, shared problem, dependency, conflict, fusion); confirm or dismiss links; ask AI to **fuse** related ideas into a new draft linked to its sources |
-| **Digital Twin** (`/simulation`) | all | ROI simulation per idea: hours saved, cost, payback; "Ask AI" proposes the assumptions |
+| **Digital Twin** (`/simulation`) | all | ROI per idea: hours saved, cost, payback. Anyone can try numbers; only an admin saves them to the idea. "Ask AI" proposes a first guess on request |
 | **Boards** (`/board`) | all | Kanban of tickets: New → Active → Resolved → Closed |
 | **Execution + Impact** (`/execution`) | all | milestones and real measured impact after delivery |
 | **Ask AI** (on dashboard) | reviewer, admin | questions about the portfolio, answered from the database |
@@ -431,11 +454,11 @@ AI status, rules, password policy and login needs `Authorization: Bearer <token>
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/api/ideas` | list and filter ideas |
-| POST | `/api/ideas` | create (draft or submit); returns 202 + job |
+| POST | `/api/ideas` | create (draft or submit); returns 202 + job (job is null for a draft: drafts are analysed on request) |
 | GET | `/api/ideas/{id}` | full detail: evaluation, suggestions, history, comments, ticket |
 | PATCH | `/api/ideas/{id}` | edit; a submitted idea gets a new revision |
 | POST | `/api/ideas/{id}/submit` | submit or resubmit |
-| POST | `/api/ideas/{id}/analyze` | re-run the AI analysis |
+| POST | `/api/ideas/{id}/analyze` | run or re-run the AI analysis (a draft's only way to be analysed before submit) |
 | POST | `/api/ideas/{id}/apply-suggestions` | accept AI suggestions as a new revision |
 | POST | `/api/ideas/{id}/comments` | add a comment |
 | POST | `/api/ideas/{id}/decision` | change status (role rules in section 5) |
@@ -463,8 +486,8 @@ AI status, rules, password policy and login needs `Authorization: Bearer <token>
 | PATCH / DELETE | `/api/milestones/{id}` | update or remove a milestone |
 | PUT | `/api/ideas/{id}/impact` | record measured impact |
 | POST | `/api/twin/compute` | calculate ROI from assumptions |
-| PUT | `/api/ideas/{id}/twin` | save assumptions |
-| POST | `/api/ideas/{id}/twin/suggest` | AI proposes assumptions |
+| PUT | `/api/ideas/{id}/twin` | save assumptions (admin only) |
+| POST | `/api/ideas/{id}/twin/suggest` | AI proposes assumptions (Ask AI; not saved) |
 
 **Dashboard and AI**
 
@@ -514,16 +537,16 @@ Interactive API docs: http://localhost:8000/docs
 |---|---|---|
 | First-time setup | `scripts\setup.ps1` | installs Python/Node packages, downloads llama.cpp and models (~3 GB) |
 | Everything on this PC | `scripts\start.ps1` | API :8000, web :3000, AI :8091/:8092, and the desktop app (`-NoDesktop` to skip it) |
-| Desktop app | `desktop\dist\Nexus-Desktop-1.0.0-win-x64-offline.zip`: unzip, run `Nexus Desktop.exe` | each employee's PC; point **Server** at the API |
+| Desktop app | `desktop\dist\Nexus-Desktop-1.0.0-win-x64.zip` (or `-offline.zip`): unzip, run `Nexus Desktop.exe` | each employee's PC; point **Server** at the API |
 
 **Deploying** (details in the README): `scripts\package-server.ps1` builds `deploy\nexus-server\`, a
 self-contained server (own Python, packages, Node.js, web build, llama.cpp and models; nothing to install, no
 internet). On the server, `install-server.cmd` (as Administrator) registers it to start at boot and restart
-itself, and opens the firewall. `scripts\build-desktop.ps1 -Server http://<server>:8000` builds the employee
-zip with that address pre-filled (`desktop\server.json` → `resources\server.json`).
+itself, and opens the firewall. `scripts\build-desktop.ps1 -Server http://<server>:8000` (add `-Offline` for the 2.3 GB
+build) builds the employee zip with that address pre-filled (`desktop\server.json` → `resources\server.json`).
 
 Ports: **8000** API · **3000** web · **8091** chat model · **8092** embedding model · **18091** desktop's
-built-in model.
+built-in model (only when picked).
 
 **Speed on a CPU-only laptop** (measured, i7-1355U): speech-to-text ~3 s, duplicate search under 1 s,
 a full evaluation 60-90 s (the 4B model writes ~11 tokens/s on this CPU). AI jobs run one at a time.

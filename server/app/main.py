@@ -10,6 +10,7 @@ import threading
 import tempfile
 import time
 from contextlib import asynccontextmanager
+from typing import Literal
 from datetime import datetime, timezone
 
 from fastapi import (Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile,
@@ -42,7 +43,7 @@ async def lifespan(_app):
         with SessionLocal() as s:
             for i in s.scalars(select(Idea)):
                 if not sv.latest_eval(s, i.id):
-                    sv.enqueue(s, "analyze", i.id)
+                    _auto_analyze(s, i)
     yield
     runtime.stop()
 
@@ -164,7 +165,7 @@ def permissions(s: Session, i: Idea, u: User) -> dict:
         "analyze": author or is_staff(u),                                      # re-run the AI analysis
         "link": author or is_staff(u),                                         # confirm / dismiss overlap links
         "execute": author or is_staff(u) or assignee_id(s, i) == u.id,         # milestones, impact, agent notes
-        "twin": author or is_staff(u),                                         # save ROI assumptions
+        "twin": u.role == "admin",                                             # save ROI assumptions
     }
 
 
@@ -176,7 +177,7 @@ def require(s: Session, i: Idea, u: User, action: str) -> None:
         "analyze": "Only the author, a reviewer or an admin can re-run the analysis.",
         "link": "Only an author of these ideas, a reviewer or an admin can confirm or dismiss this link.",
         "execute": "Only the author, the ticket assignee, a reviewer or an admin can update execution.",
-        "twin": "Only the author, a reviewer or an admin can save the digital twin.",
+        "twin": "Only an admin can save the ROI (digital twin).",
     }[action]
     raise HTTPException(403, why)
 
@@ -234,6 +235,7 @@ class PreviewIn(BaseModel):
     title: str = ""
     description: str = ""
     expected_impact: str = ""
+    exclude: str = Field(default="", max_length=20)   # the idea being edited: never its own duplicate
 
 
 class CommentIn(BaseModel):
@@ -340,6 +342,29 @@ def health():
 @app.get("/api/ai/status")
 def ai_status():
     return ai.ai_status()
+
+
+# ----------------------------------------------------------------- when ideas are analysed (admin toggle)
+class AnalysisSettingsIn(BaseModel):
+    mode: Literal["auto", "manual"]
+
+
+@app.get("/api/settings/analysis")
+def get_analysis_settings(u: User = Depends(current_user), s: Session = Depends(db)):
+    """auto: submitted ideas are analysed straight away. manual: only when someone clicks Analyze."""
+    return {"mode": sv.analysis_mode(s)}
+
+
+@app.put("/api/admin/analysis-settings")
+def put_analysis_settings(body: AnalysisSettingsIn, req: Request, u: User = Depends(admin_user), s: Session = Depends(db)):
+    before = sv.analysis_mode(s)
+    sv.set_analysis_mode(s, body.mode, u.id)
+    if body.mode != before:
+        text = "automatic (on submit)" if body.mode == "auto" else "manual (Analyze button only)"
+        audit(s, "analysis_mode_changed", u, "analysis", f"{before} -> {body.mode}", _ip(req))
+        sv.log(s, "settings", f"Idea analysis set to {text}", None, u.name)
+    s.commit()
+    return {"mode": body.mode}
 
 
 # ----------------------------------------------------------------- AI Settings (admin)
@@ -635,12 +660,21 @@ def _create_idea(s: Session, u: User, body: IdeaIn, fusion_sources: list | None 
     return i
 
 
+def _auto_analyze(s: Session, i: Idea):
+    """Submitted ideas are analysed automatically, unless an admin set analysis to manual (AI Settings).
+    A draft only when someone asks for it (Analyze button, POST /api/ideas/{id}/analyze), so unfinished
+    ideas use no AI time or tokens. Every automatic path (create, edit, import, fusion, demo seed) comes here."""
+    if i.status == "Draft" or not sv.auto_analysis(s):
+        return None
+    return sv.enqueue(s, "analyze", i.id)
+
+
 @app.post("/api/ideas", status_code=202)
 def create_idea(body: IdeaIn, u: User = Depends(current_user), s: Session = Depends(db)):
     i = _create_idea(s, u, body)
     s.commit()
-    job = sv.enqueue(s, "analyze", i.id)
-    return {"idea": sv.idea_summary(s, i), "job": sv.job_dict(job)}
+    job = _auto_analyze(s, i)
+    return {"idea": sv.idea_summary(s, i), "job": sv.job_dict(job) if job else None}
 
 
 @app.get("/api/ideas/{iid}")
@@ -657,8 +691,8 @@ def patch_idea(iid: str, body: IdeaPatch, u: User = Depends(current_user), s: Se
                      body.expected_impact if body.expected_impact is not None else i.expected_impact,
                      body.note, body.department)
     s.commit()
-    job = sv.enqueue(s, "analyze", i.id)
-    return {"idea": sv.idea_detail(s, i), "job": sv.job_dict(job)}
+    job = _auto_analyze(s, i)
+    return {"idea": sv.idea_detail(s, i), "job": sv.job_dict(job) if job else None}
 
 
 @app.post("/api/ideas/{iid}/analyze", status_code=202)
@@ -692,7 +726,7 @@ def similar_preview(body: PreviewIn, u: User = Depends(current_user), s: Session
     text = f"{body.title}. {body.description} {body.expected_impact}".strip()
     if len(text) < 12:
         return {"matches": []}
-    res = sv.find_similar(s, text, k=4, min_sim=ai.PREVIEW_MIN_SIM)
+    res = sv.find_similar(s, text, exclude=body.exclude.strip().upper() or None, k=4, min_sim=ai.PREVIEW_MIN_SIM)
     s.commit()
     return {"matches": [{k: v for k, v in r.items() if k != "text"} for r in res]}
 
@@ -711,9 +745,8 @@ def submit(iid: str, u: User = Depends(current_user), s: Session = Depends(db)):
     i = get_idea(s, iid)
     sv.transition(s, i, "Submitted", u, "Resubmitted after revision" if i.status == "Needs Revision" else "")
     s.commit()
-    if i.ai_status in ("stale", "idle", "failed"):
-        sv.enqueue(s, "analyze", i.id)
-    return sv.idea_detail(s, i)
+    job = sv.enqueue(s, "analyze", i.id) if i.ai_status in ("stale", "idle", "failed") and sv.auto_analysis(s) else None
+    return sv.idea_detail(s, i) | {"job": sv.job_dict(job) if job else None}
 
 
 @app.post("/api/ideas/{iid}/apply-suggestions")
@@ -786,7 +819,7 @@ def fusion_commit(body: FusionCommitIn, u: User = Depends(current_user), s: Sess
         s.add(Relationship(a_id=i.id, b_id=x.id, kind="fusion", similarity=1.0, state="linked",
                            explanation=f"Fusion draft includes {x.id} '{x.title}' (credited to its author)"))
     s.commit()
-    sv.enqueue(s, "analyze", i.id)
+    _auto_analyze(s, i)   # a fusion is a draft: analysed when submitted or on request
     return sv.idea_summary(s, i)
 
 
@@ -886,7 +919,7 @@ def twin_save(iid: str, assumptions: dict, u: User = Depends(current_user), s: S
 
 @app.post("/api/ideas/{iid}/twin/suggest")
 async def twin_suggest(iid: str, u: User = Depends(current_user), s: Session = Depends(db)):
-    """Ask the AI to propose ROI assumptions from the idea's own claims (not saved until the user saves)."""
+    """Ask the AI to propose ROI assumptions from the idea's own claims (not saved until an admin saves)."""
     i = get_idea(s, iid)
     a = await asyncio.to_thread(ai.suggest_twin_assumptions, i.title, i.description, i.expected_impact)
     return ai.digital_twin(a)
@@ -895,15 +928,22 @@ async def twin_suggest(iid: str, u: User = Depends(current_user), s: Session = D
 # ----------------------------------------------------------------- board (Azure Boards style)
 @app.get("/api/tickets")
 def tickets(u: User = Depends(current_user), s: Session = Depends(db)):
+    """The board. Each ticket is an approved idea (the user story) with its tasks.
+    Employees see only their own ideas' tickets and the ones assigned to them."""
     out = []
     for t in s.scalars(select(Ticket).order_by(Ticket.priority, Ticket.id)):
         i = s.get(Idea, t.idea_id)
+        if u.role == "employee" and u.id not in (i.author_id, t.assignee_id):
+            continue
+        sv.seed_tasks(s, i, t)   # tickets approved before tasks existed get their AI steps once
         ms = [sv.milestone_dict(s, m) for m in s.scalars(select(Milestone).where(Milestone.idea_id == i.id))]
         ev = sv.latest_eval(s, i.id)
         out.append(sv.ticket_dict(t, s) | {"idea": {"id": i.id, "title": i.title, "department": i.department,
                                                     "status": i.status, "score": ev.weighted_total if ev else None,
                                                     "author_id": i.author_id},
-                                           "progress": sv.progress(ms), "milestones": len(ms)})
+                                           "progress": sv.progress(ms), "milestones": len(ms),
+                                           "tasks_done": sum(1 for m in ms if m["status"] == "done")})
+    s.commit()
     return out
 
 
@@ -1035,7 +1075,7 @@ def import_commit(body: ImportCommitIn, u: User = Depends(current_user), s: Sess
         row.source = "excel"
         i = _create_idea(s, u, row)
         s.commit()
-        sv.enqueue(s, "analyze", i.id)
+        _auto_analyze(s, i)
         created.append(i.id)
     return {"created": created}
 
@@ -1086,8 +1126,10 @@ def _decode_audio(path: str):
 
 
 @app.post("/api/speech/transcribe")
-async def transcribe(audio: UploadFile = File(...), department: str = Form(""),
+async def transcribe(audio: UploadFile = File(...), department: str = Form(""), structure: bool = Form(True),
                      u: User = Depends(current_user)):
+    """Speech to text. structure=true (the big "Speak your idea" button): the text model also turns it into
+    title, department, description and impact. structure=false (a field's mic): just the words, fast."""
     raw = await audio.read()
     suffix = os.path.splitext(audio.filename or "a.webm")[1] or ".webm"
     with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as f:
@@ -1107,6 +1149,8 @@ async def transcribe(audio: UploadFile = File(...), department: str = Form(""),
         os.unlink(path)
     if not text:
         raise HTTPException(422, "No speech detected")
+    if not structure:
+        return {"text": text, "idea": None, "ai_error": None}
     try:
         structured = (await asyncio.to_thread(ai.structure_transcript, text, department or u.department)).model_dump()
         err = None

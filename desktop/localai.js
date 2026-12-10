@@ -1,6 +1,7 @@
-// Built-in AI for Nexus Desktop: llama.cpp (llama-server.exe) + the Qwen2.5-Coder GGUF model, both shipped
-// inside the app (desktop/runtime -> resources/runtime), so it works offline from the first launch.
-// Only if a build was made without them does it download them once (SHA-256 verified) into the user's AppData.
+// Built-in AI for Nexus Desktop: llama.cpp (llama-server.exe) + the Qwen2.5-Coder GGUF model. Optional: it
+// starts only when the user picks "Built-in" as the agent model (the default is the Nexus server's AI).
+// The offline build ships both inside the app (desktop/runtime -> resources/runtime); the standard (lite)
+// build does not, so the first use downloads them once (SHA-256 verified) into the user's AppData.
 const { app } = require("electron");
 const crypto = require("crypto");
 const fs = require("fs");
@@ -17,7 +18,9 @@ const userRuntime = () => path.join(app.getPath("userData"), "runtime");
 const manifest = JSON.parse(fs.readFileSync(path.join(bundled, "manifest.json"), "utf8"));
 const model = manifest.models[MODEL_KEY];
 
-const state = { phase: "idle", detail: "", progress: null, error: null, ready: false, model: model.label, port: PORT };
+// shipped: this build has the model inside (offline build); otherwise picking Built-in downloads it once
+const shipped = fs.existsSync(path.join(bundled, "models", model.file));
+const state = { phase: "idle", detail: "", progress: null, error: null, ready: false, model: model.label, port: PORT, shipped };
 let proc = null, listeners = [], booting = null;
 const set = (patch) => { Object.assign(state, patch); listeners.forEach((f) => f({ ...state })); return { ...state }; };
 

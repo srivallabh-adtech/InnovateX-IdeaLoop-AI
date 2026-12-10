@@ -186,6 +186,7 @@ class Ticket(Base):
     tags: Mapped[list] = mapped_column(JSON, default=list)
     repo_path: Mapped[str] = mapped_column(String(300), default="")
     agent_state: Mapped[str] = mapped_column(String(20), default="idle")  # idle|running|done|failed
+    tasks_seeded: Mapped[bool] = mapped_column(Boolean, default=False)  # first tasks taken from the AI steps (once)
     created_at: Mapped[datetime] = mapped_column(default=now)
     updated_at: Mapped[datetime] = mapped_column(default=now, onupdate=now)
 
@@ -253,6 +254,7 @@ _NEW_COLUMNS = [
     ("users", "last_login_at", "DATETIME"),
     ("users", "password_changed_at", "DATETIME"),
     ("users", "created_at", "DATETIME"),
+    ("tickets", "tasks_seeded", "BOOLEAN NOT NULL DEFAULT 0"),
 ]
 
 

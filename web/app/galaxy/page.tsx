@@ -7,6 +7,7 @@ import { useApp } from "@/app/providers";
 import { PageHeader } from "@/components/Shell";
 import { Badge, Button, CheckedField, Field, Panel, Progress, Spinner } from "@/components/ui";
 import { api, waitJob } from "@/lib/api";
+import { cssVar, useTheme } from "@/lib/theme";
 import { type Errors, serverErrors, useRules, validate } from "@/lib/validation";
 
 const EDGE: Record<string, string> = { duplicate: "#f87171", complementary: "#34d399", shared_problem: "#fbbf24", dependency: "#a78bfa", conflict: "#fb7185", fusion: "#22d3ee" };
@@ -16,6 +17,7 @@ function GalaxyInner() {
   const params = useSearchParams();
   const router = useRouter();
   const { toast } = useApp();
+  const theme = useTheme().resolved;
   const box = useRef<HTMLDivElement>(null);
   const cyRef = useRef<any>(null);
   const { data: g } = useQuery({ queryKey: ["graph"], queryFn: () => api("/graph") });
@@ -43,9 +45,9 @@ function GalaxyInner() {
           ...g.edges.filter((e: any) => kinds[e.kind] !== false).map((e: any) => ({ data: { id: `e${e.id}`, source: e.source, target: e.target, kind: e.kind, color: EDGE[e.kind] || "#64748b", w: 1 + e.similarity * 4, linked: e.state === "linked" ? 1 : 0 } })),
         ],
         style: [
-          { selector: "node", style: { width: "data(size)", height: "data(size)", "background-color": "data(color)", "background-opacity": 0.85, label: "data(label)", color: "#cbd5e1", "font-size": 9, "text-wrap": "wrap", "text-valign": "bottom", "text-margin-y": 6, "border-width": 2, "border-color": "#03060c", "overlay-opacity": 0 } as any },
+          { selector: "node", style: { width: "data(size)", height: "data(size)", "background-color": "data(color)", "background-opacity": 0.85, label: "data(label)", color: cssVar("--graph-label"), "font-size": 9, "text-wrap": "wrap", "text-valign": "bottom", "text-margin-y": 6, "border-width": 2, "border-color": "#03060c", "overlay-opacity": 0 } as any },
           { selector: "node[fusion = 1]", style: { shape: "star", "border-color": "#22d3ee", "border-width": 2 } as any },
-          { selector: "node:selected", style: { "border-color": "#ffffff", "border-width": 3, "background-opacity": 1 } as any },
+          { selector: "node:selected", style: { "border-color": cssVar("--graph-selected"), "border-width": 3, "background-opacity": 1 } as any },
           { selector: "edge", style: { width: "data(w)", "line-color": "data(color)", opacity: 0.75, "curve-style": "bezier" } as any },
           { selector: "edge[linked = 1]", style: { "line-style": "solid", opacity: 1 } as any },
           { selector: "edge[linked = 0]", style: { "line-style": "dashed" } as any },
@@ -59,7 +61,7 @@ function GalaxyInner() {
       cyRef.current = cy;
     })();
     return () => cy?.destroy();
-  }, [g, JSON.stringify(kinds)]);
+  }, [g, JSON.stringify(kinds), theme]);   // redrawn when the theme changes: the canvas cannot read CSS variables
 
   const fuse = async () => {
     setBusy(true); setDraft(null);
@@ -89,7 +91,7 @@ function GalaxyInner() {
         <Panel title="Galaxy" corners right={<div className="flex flex-wrap gap-1">{Object.entries(EDGE).map(([k, c]) => (
           <button key={k} onClick={() => setKinds({ ...kinds, [k]: !kinds[k] })} className="flex items-center gap-1 rounded-md border border-ink-700 px-1.5 py-0.5 text-[10px] cursor-pointer" style={{ opacity: kinds[k] ? 1 : 0.35 }}>
             <span className="h-1.5 w-3 rounded" style={{ background: c }} />{k.replace("_", " ")}</button>))}</div>}>
-          {!g ? <Spinner /> : <div ref={box} className="h-[68vh] w-full rounded-xl bg-[radial-gradient(circle_at_center,#0e172988,transparent_70%)]" />}
+          {!g ? <Spinner /> : <div ref={box} className="h-[68vh] w-full rounded-xl bg-[radial-gradient(circle_at_center,var(--graph-glow),transparent_70%)]" />}
         </Panel>
         <div className="space-y-4">
           <Panel title={<span className="flex items-center gap-2"><Sparkles className="h-3 w-3" />Fusion Lab</span>} corners>

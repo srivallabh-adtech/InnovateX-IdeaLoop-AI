@@ -1,16 +1,15 @@
-// Prepares desktop/runtime so the desktop app can ship its built-in AI fully offline:
+// Prepares desktop/runtime for the offline build (npm run dist:offline), which ships the built-in AI inside:
 //   runtime/llama/   llama-server.exe + the DLLs it needs (llama.cpp, MIT)
 //   runtime/models/  Qwen2.5-Coder-3B-Instruct GGUF (the implementation agent's model)
 // Everything comes from runtime/manifest.json and is checked against its SHA-256. Safe to re-run:
-// files that are already present and correct are kept. Run: npm run fetch-ai (npm run dist runs it too).
+// files that are already present and correct are kept. Run: npm run fetch-ai (npm run dist:offline runs it too;
+// the standard build, npm run dist, does not need it).
 const crypto = require("crypto");
 const fs = require("fs");
 const https = require("https");
 const path = require("path");
 
-// the app's default server address (build-desktop.ps1 -Server writes the company's); keep a default so the build always has one
-if (!fs.existsSync(path.join(__dirname, "server.json")))
-  fs.writeFileSync(path.join(__dirname, "server.json"), JSON.stringify({ server: "http://localhost:8000" }, null, 2));
+require("./prep-build");   // the app's default server address
 const { execFileSync } = require("child_process");
 
 const RT = path.join(__dirname, "runtime");

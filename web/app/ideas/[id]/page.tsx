@@ -29,7 +29,7 @@ function Evaluation({ ev }: { ev: any }) {
           </div>
           <ResponsiveContainer width="100%" height={190}>
             <RadarChart data={radar} outerRadius={62}>
-              <PolarGrid stroke="#22314f" /><PolarAngleAxis dataKey="k" tick={{ fill: "#94a3b8", fontSize: 9 }} />
+              <PolarGrid stroke="var(--color-ink-600)" /><PolarAngleAxis dataKey="k" tick={{ fill: "var(--chart-label)", fontSize: 9 }} />
               <Radar dataKey="v" stroke="#22d3ee" fill="#22d3ee" fillOpacity={0.25} />
             </RadarChart>
           </ResponsiveContainer>
@@ -227,7 +227,7 @@ export default function IdeaPage() {
           <StatusPill status={idea.status} className="!text-sm !px-3 !py-1" />
           <div className="flex gap-1.5">
             {isAuthor && ["Draft", "Needs Revision"].includes(idea.status) && <Button size="sm" onClick={submit}><Send className="h-3.5 w-3.5" />{idea.status === "Draft" ? "Submit" : "Resubmit"}</Button>}
-            {idea.can?.analyze !== false && <Button size="sm" variant="ghost" onClick={reanalyze}><RefreshCw className="h-3.5 w-3.5" />Re-analyze</Button>}
+            {idea.can?.analyze !== false && <Button size="sm" variant="ghost" onClick={reanalyze}><RefreshCw className="h-3.5 w-3.5" />{idea.evaluation ? "Re-analyze" : "Analyze"}</Button>}
           </div>
         </div>
       </div>
@@ -245,7 +245,8 @@ export default function IdeaPage() {
             <div className="mt-3 rounded-lg border border-ink-700 bg-ink-900/50 p-2.5 text-sm"><span className="text-[11px] uppercase tracking-wider text-slate-500">Expected impact · </span><span className="text-slate-200">{idea.expected_impact || "-"}</span></div>
             {idea.fusion_sources?.length > 0 && <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs text-slate-400"><Sparkles className="h-3.5 w-3.5 text-violet" />Fused from {idea.fusion_sources.map((s: string) => <Link key={s} href={`/ideas/${s}`} className="text-violet hover:underline">{s}</Link>)}</div>}
           </Panel>
-          {idea.evaluation ? <Evaluation ev={idea.evaluation} /> : <Panel title="M1 · AI evaluation"><Empty>Waiting for AI analysis.</Empty></Panel>}
+          {idea.evaluation ? <Evaluation ev={idea.evaluation} /> : <Panel title="M1 · AI evaluation"><Empty>{idea.status === "Draft" && ["idle", "stale"].includes(idea.ai_status) ? "Not analysed yet: drafts are analysed when they are submitted. Click Analyze for feedback now."
+            : ["idle", "stale", "failed"].includes(idea.ai_status) ? "Not analysed yet. Click Analyze to run it." : "Waiting for AI analysis."}</Empty></Panel>}
           {idea.evaluation?.boardroom && <Boardroom b={idea.evaluation.boardroom} />}
           <Studio idea={idea} canEdit={canEdit} onSaved={refresh} />
           {approved && <ExecutionEditor idea={idea} onChange={refresh} />}
@@ -258,7 +259,10 @@ export default function IdeaPage() {
               <div><div className="num text-lg text-white">{money(twinExp.annual_net)}</div><div className="text-[10px] text-slate-500">net / yr</div></div>
               <div><div className="num text-lg text-white">{twinExp.roi_pct}%</div><div className="text-[10px] text-slate-500">ROI yr1</div></div>
               <div><div className="num text-lg text-white">{twinExp.payback_months ?? "-"}</div><div className="text-[10px] text-slate-500">payback mo</div></div>
-              <div className="col-span-3 text-[10px] text-slate-500">{idea.twin.disclaimer}</div></div> : <Empty>Not modeled yet.</Empty>}
+              <div className="col-span-3 text-[10px] text-slate-500">{idea.twin.disclaimer}</div></div>
+              : <Empty>No ROI set yet.{" "}{idea.can?.twin
+                  ? <Link href={`/simulation?idea=${idea.id}`} className="text-hud hover:underline">Set it →</Link>
+                  : "An admin sets it."}</Empty>}
           </Panel>
           <Comments idea={idea} onDone={refresh} />
           <Panel title="Status history & revisions">

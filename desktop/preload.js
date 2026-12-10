@@ -14,9 +14,14 @@ contextBridge.exposeInMainWorld("nexus", {
     structure: (text, department) => ipcRenderer.invoke("localai:structure", { text, department }),
     onState: (cb) => { const h = (_e, st) => cb(st); ipcRenderer.on("localai:state", h); return () => ipcRenderer.removeListener("localai:state", h); },
   },
+  tts: {
+    voices: () => ipcRenderer.invoke("tts:voices"),
+    synth: (text, voice) => ipcRenderer.invoke("tts:synth", { text, voice }),
+  },
   agent: {
     start: (opts) => ipcRenderer.invoke("agent:start", opts),
     stop: (ticketId) => ipcRenderer.invoke("agent:stop", ticketId),
+    say: (ticketId, text) => ipcRenderer.invoke("agent:say", { ticketId, text }),
     approve: (ticketId, id, ok) => ipcRenderer.invoke("agent:approve", { ticketId, id, ok }),
     onEvent: (cb) => { const h = (_e, ev) => cb(ev); ipcRenderer.on("agent:event", h); return () => ipcRenderer.removeListener("agent:event", h); },
   },
