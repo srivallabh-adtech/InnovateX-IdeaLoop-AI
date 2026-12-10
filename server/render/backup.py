@@ -10,6 +10,9 @@ so "newest files" alone would pick the wrong folder.)
   python render/backup.py mark GEN      once this server answers /api/health and its backup is in the
                                         bucket, make GEN the CURRENT folder (runs in the background)
   python render/backup.py check DB      stop if the restored database fails SQLite's integrity check
+  python render/backup.py secret        print the server's signing key, kept in the bucket as <prefix>/SECRET
+                                        (created once), so sign-ins and saved AI keys survive restarts
+                                        without setting NEXUS_SECRET by hand
   python render/backup.py tidy CURRENT  delete folders not written to for NEXUS_BACKUP_KEEP_DAYS (7),
                                         always keeping the 3 most recent
 """
@@ -105,6 +108,19 @@ def tidy(current: str, s3=None) -> list[str]:
     return gone
 
 
+def secret(s3=None) -> str:
+    import secrets as _secrets
+    s3 = s3 or _client()
+    bucket = os.environ["NEXUS_BACKUP_BUCKET"]
+    key = os.environ.get("NEXUS_BACKUP_PREFIX", "nexus").strip("/") + "/SECRET"
+    try:
+        return s3.get_object(Bucket=bucket, Key=key)["Body"].read().decode().strip()
+    except s3.exceptions.NoSuchKey:
+        value = _secrets.token_hex(32)
+        s3.put_object(Bucket=bucket, Key=key, Body=value.encode())
+        return s3.get_object(Bucket=bucket, Key=key)["Body"].read().decode().strip()
+
+
 def check(db: str) -> None:
     if not os.path.exists(db):
         sys.exit("The restore did not produce a database file; not starting with an empty database.")
@@ -122,6 +138,8 @@ if __name__ == "__main__":
         if cmd == "latest":
             s3 = _client()
             print(latest(generations(s3), read_pointer(s3)))
+        elif cmd == "secret":
+            print(secret())
         elif cmd == "mark":
             mark(sys.argv[2], sys.argv[3])
         elif cmd == "check":

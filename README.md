@@ -125,7 +125,7 @@ installs are unchanged and do not use any of this.
 | Variable | Why |
 |---|---|
 | `NEXUS_BACKUP_BUCKET`, `NEXUS_BACKUP_ENDPOINT`, `NEXUS_BACKUP_KEY_ID`, `NEXUS_BACKUP_SECRET` (and `NEXUS_BACKUP_REGION`, default `auto`) | The bucket for the database backup. Free options: Cloudflare R2 (10 GB free; endpoint `https://<account-id>.r2.cloudflarestorage.com`, region `auto`) or Backblaze B2 (10 GB free; endpoint `https://s3.<region>.backblazeb2.com`, region e.g. `us-west-004`). Create a private bucket and a key that can read and write it. Without these the server still starts, but warns that data is lost on every restart. |
-| `NEXUS_SECRET` = 64 random characters (`python -c "import secrets; print(secrets.token_hex(32))"`) | Signs sign-in tokens and encrypts saved AI API keys. Without it a new key is made on each start: everyone is signed out and saved API keys must be entered again. |
+| `NEXUS_SECRET` (optional) | Signs sign-in tokens and encrypts saved AI API keys. With a backup bucket, `render/start.sh` creates one on the first start and keeps it in the bucket (`nexus/SECRET`), so nothing needs setting. Without a bucket and without this, everyone is signed out on each restart. |
 | `NEXUS_MAIL_API=brevo`, `NEXUS_MAIL_API_KEY`, `NEXUS_MAIL_FROM` | Render's free tier blocks email ports 25, 465 and 587, so Gmail SMTP cannot connect. Brevo (free, 300 emails a day) sends over HTTPS; verify the sender address in Brevo first. Without it, admins see each temporary password once instead. |
 | `NEXUS_APP_URL=https://<your-web>.onrender.com` | The sign-in link in welcome and reset emails. |
 

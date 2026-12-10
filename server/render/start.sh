@@ -23,6 +23,9 @@ fi
 export NEXUS_BACKUP_PREFIX="${NEXUS_BACKUP_PREFIX:-nexus}"
 export NEXUS_BACKUP_REGION="${NEXUS_BACKUP_REGION:-auto}"
 export NEXUS_BACKUP_ENDPOINT="${NEXUS_BACKUP_ENDPOINT:-}"
+if [ -z "${NEXUS_SECRET:-}" ]; then   # the signing key lives in the bucket next to the backup
+  NEXUS_SECRET="$(python render/backup.py secret)"; export NEXUS_SECRET
+fi
 LS=render/bin/litestream
 CFG=render/litestream.yml
 
