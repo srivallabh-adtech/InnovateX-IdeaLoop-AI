@@ -221,6 +221,8 @@ def _unready_hint(service: str) -> str:
         return f"no {name} API key is set on AI Settings"
     st = runtime.state
     if not runtime.ENABLED:
+        if runtime.HOSTED:
+            return "no AI provider is set up yet; an admin must choose one (e.g. Google Gemini) and enter its API key on AI Settings"
         return f"the built-in AI is {runtime.DISABLED_REASON}; an admin must choose a provider (e.g. Gemini) on AI Settings"
     if st["phase"] == "downloading":
         return f"the built-in AI is still downloading ({st['detail']}, {st['progress'] or 0}%)"
@@ -231,12 +233,18 @@ def _unready_hint(service: str) -> str:
     return "the built-in AI is not ready"
 
 
+HOSTED_SETUP = ("AI is not set up yet. On a local install Nexus uses its own built-in AI; this hosted server needs an "
+                "AI provider instead. An admin chooses one (e.g. Google Gemini) and enters its API key on AI Settings.")
+
+
 def ai_status() -> dict:
     missing = []
     if not ready("chat"):
         missing.append("the text model (" + _unready_hint("chat") + ")")
     if not ready("embed"):
         missing.append("the embedding model (" + _unready_hint("embed") + ")")
+    # hosted and still on the built-in AI: one plain message instead of the same reason per service
+    hosted_setup = bool(missing) and runtime.HOSTED and any(aiconfig.is_local(s) and not ready(s) for s in ("chat", "embed"))
     return {
         "providers": {svc: aiconfig.get(svc)["provider"] for svc in aiconfig.SERVICES},
         "runtime": runtime.status(),
@@ -245,7 +253,7 @@ def ai_status() -> dict:
         "speech_ready": ready("speech"),
         "ready": not missing,
         "missing": missing,
-        "mode": "AI ready" if not missing else "AI unavailable: needs " + "; ".join(missing),
+        "mode": "AI ready" if not missing else HOSTED_SETUP if hosted_setup else "AI unavailable: needs " + "; ".join(missing),
     }
 
 

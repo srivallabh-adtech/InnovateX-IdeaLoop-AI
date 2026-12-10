@@ -128,7 +128,7 @@ The workflow tests use a test-only AI stand-in (`server/tests/fake_ai.py`) and r
 
 The API (root directory `server`) and the web portal (root directory `web`) also run as two Render web services. The API's build command is `pip install -r requirements.txt` and its start command `uvicorn app.main:app --host 0.0.0.0 --port $PORT`.
 
-* **AI:** the built-in models are a Windows build, so on Render (Linux) they are off and AI status says so. An admin picks a provider such as Google Gemini for each service on **AI Settings** and enters its API key.
+* **AI:** the built-in AI comes with a local install (the bundled models are a Windows build), so a hosted server such as Render has none. Until an admin picks a provider such as Google Gemini for each service on **AI Settings** and enters its API key, the portal says "AI is not set up yet" and explains this.
 * **Email:** Render's free tier blocks the email ports (25, 465, 587), so on Render Nexus sends email through [Brevo](https://www.brevo.com)'s HTTPS API instead of SMTP (free: 300 emails a day). Set `NEXUS_MAIL_API_KEY` (a Brevo API key) and `NEXUS_MAIL_FROM` (a sender verified in Brevo, e.g. `Nexus IdeaLoop <you@example.com>`); see `server/mail.env.example`. Elsewhere SMTP works as before.
 * **Settings on the API service:** `NEXUS_APP_URL` (the web portal's address, used in emails), `NEXUS_MAIL_API_KEY`, `NEXUS_MAIL_FROM`, and optionally `NEXUS_SECRET` (see above).
 * **Limit:** the free tier's disk is wiped on every restart and deploy, so users, ideas and AI Settings start again from the demo data each time, and everyone is signed out. Setting `NEXUS_SECRET` alone does not keep the data.

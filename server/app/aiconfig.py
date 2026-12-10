@@ -100,6 +100,9 @@ def check(service: str, ch: dict, require_model: bool = True) -> dict:
         raise ValueError(f"{p['label']} cannot be used for {service}; pick another provider")
     if provider == "local":
         if not runtime.ENABLED:
+            if runtime.HOSTED:
+                raise ValueError("The built-in AI comes with a local install of Nexus and is not available on this hosted "
+                                 "server. Choose an AI provider (e.g. Google Gemini) and enter its API key instead.")
             raise ValueError(f"The built-in local models are {runtime.DISABLED_REASON}. Choose a provider instead.")
         return dict(_LOCAL)
     base_url = (ch.get("base_url") or p["base_url"]).strip().rstrip("/")
@@ -145,6 +148,6 @@ def public() -> dict:
         services[svc] = {"provider": c["provider"], "base_url": c["base_url"], "model": c["model"],
                          "has_key": bool(k), "key_hint": f"…{k[-4:]}" if len(k) >= 12 else ("saved" if k else ""),
                          "key_unreadable": c["key_unreadable"]}
-    return {"services": services, "local_available": runtime.ENABLED, "local_reason": runtime.DISABLED_REASON,
+    return {"services": services, "local_available": runtime.ENABLED, "local_reason": runtime.DISABLED_REASON, "hosted": runtime.HOSTED,
             "presets": [{"id": pid, "label": p["label"], "base_url": p["base_url"], "key": p["key"],
                          "services": list(p["services"]), "examples": p["examples"]} for pid, p in PRESETS.items()]}

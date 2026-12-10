@@ -698,21 +698,24 @@ def test_builtin_ai_only_on_windows():
     from app import runtime
     assert runtime.runtime_switch("win32", "") == (True, "")
     on_linux, why = runtime.runtime_switch("linux", "")
-    assert on_linux is False and "Windows" in why and "Linux" in why
+    assert on_linux is False and why == runtime.HOSTED_REASON and "hosted" in why
+    assert "Windows" not in why and "Linux" not in why                # plain words, no OS names
     assert runtime.runtime_switch("linux", "on")[0] is False          # cannot be forced: no Linux build
     assert runtime.runtime_switch("win32", "off")[0] is False
 
 
 def test_unavailable_builtin_ai_says_what_to_do(c, monkeypatch):
     from app import runtime
-    monkeypatch.setattr(runtime, "DISABLED_REASON", "only available on a Windows server (this server runs Linux)")
+    monkeypatch.setattr(runtime, "DISABLED_REASON", runtime.HOSTED_REASON)
+    monkeypatch.setattr(runtime, "HOSTED", True)
     nisha = login(c, "nisha@nexus.demo")
     st = c.get("/api/ai/status").json()
-    assert st["ready"] is False and "AI Settings" in st["mode"] and "Windows" in st["mode"]
+    assert st["ready"] is False and st["mode"].startswith("AI is not set up yet") and "API key on AI Settings" in st["mode"]
+    assert st["mode"].count("AI Settings") == 1 and "Windows" not in st["mode"] and "Linux" not in st["mode"]
     r = c.post("/api/ask", headers=nisha, json={"question": "Which ideas save time?"})
-    assert r.status_code == 503 and "AI Settings" in r.json()["detail"]
+    assert r.status_code == 503 and "API key on AI Settings" in r.json()["detail"] and "Windows" not in r.json()["detail"]
     s = c.get("/api/admin/ai-settings", headers=nisha).json()
-    assert s["local_available"] is False and "Windows" in s["local_reason"]
+    assert s["local_available"] is False and s["hosted"] is True and "hosted" in s["local_reason"]
 
 
 def test_secret_from_environment(monkeypatch):

@@ -127,9 +127,10 @@ at once, with no restart.
 * **Built-in models only when used.** `runtime.py` downloads and starts only the built-in models that a
   service is set to. The built-in models are a Windows build (llama.cpp), so they are off on other systems
   (e.g. a Linux host such as Render) and on a server started with `NEXUS_RUNTIME=off`. Then the built-in
-  option is greyed out ("Windows servers only" or "switched off on this server"), AI status gives the
-  reason, and AI Settings shows a red notice listing any service still set to built-in, so the admin picks
-  a provider (e.g. Gemini) for it.
+  option is greyed out ("local install only" or "switched off on this server"). On a hosted server the
+  portal says "AI is not set up yet", explains that the built-in AI comes with a local install while a
+  hosted server needs an AI provider with an API key, and AI Settings lists the services still set to
+  built-in, so the admin picks a provider (e.g. Gemini) for each.
 * **Duplicate thresholds** (0.40 / 0.45 / 0.60 in `ai.py`) were tuned for MiniLM. Another embedding model
   may need different values; check with `test_live_ai.py`. Changing the embedding model re-embeds each
   idea the next time it is checked.

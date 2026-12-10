@@ -41,11 +41,14 @@ def runtime_switch(platform: str | None = None, env: str | None = None) -> tuple
     if v in ("off", "0", "false", "no"):
         return False, "switched off on this server (NEXUS_RUNTIME=off)"
     if platform != "win32":
-        return False, "only available on a Windows server (this server runs " + ("Linux" if platform.startswith("linux") else platform) + ")"
+        return False, HOSTED_REASON
     return True, ""
 
 
+# What users read on a hosted server (e.g. Render): no OS names, just what to do.
+HOSTED_REASON = "not available on this hosted server (it comes with a local install of Nexus)"
 ENABLED, DISABLED_REASON = runtime_switch()
+HOSTED = DISABLED_REASON == HOSTED_REASON   # hosted: an admin must choose a provider with an API key
 
 SERVERS = {
     "embed": {"model": "server-embed", "port": 8092,
@@ -54,7 +57,7 @@ SERVERS = {
              "args": ["-c", "8192", "-np", "1", "--jinja"]},
 }
 
-state: dict = {"phase": "idle" if ENABLED else "disabled", "detail": "" if ENABLED else f"Built-in AI {DISABLED_REASON}", "progress": None,
+state: dict = {"phase": "idle" if ENABLED else "disabled", "detail": "" if ENABLED else f"Built-in AI {DISABLED_REASON}" if not HOSTED else "Built-in AI comes with a local install; this hosted server uses an AI provider chosen on AI Settings", "progress": None,
                "chat": False, "embed": False, "error": None}
 _procs: dict[str, subprocess.Popen] = {}
 _lock = threading.Lock()
