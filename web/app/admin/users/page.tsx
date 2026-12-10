@@ -187,7 +187,11 @@ function EmailSetup({ mail }: { mail: any }) {
         <div className={`flex min-w-0 flex-1 items-start gap-2 ${on ? "text-ok" : "text-warn"}`}>
           <Mail className="mt-0.5 h-3.5 w-3.5 shrink-0" />
           {on
-            ? <div>Email is on: welcome and reset emails are sent from <b>{mail.sender}</b> through <code className="text-slate-300">{mail.host}</code>.{!mail.password_set && " No email password is set; most servers need one."}</div>
+            ? <div>Email is on: welcome and reset emails are sent from <b>{mail.sender}</b> through <code className="text-slate-300">{mail.host}</code>.{mail.method === "smtp" && !mail.password_set && " No email password is set; most servers need one."}</div>
+            : mail.unknown_api
+              ? <div><code className="text-slate-300">NEXUS_MAIL_API={mail.unknown_api}</code> is not a supported email service. Use <code className="text-slate-300">brevo</code> or <code className="text-slate-300">resend</code>. Until then, temporary passwords are shown to you here.</div>
+            : mail.waiting_for_password && mail.method !== "smtp" && mail.host?.includes("HTTPS")
+              ? <div>Almost there: email is set to go through <b>{mail.host}</b> but <code className="text-slate-300">NEXUS_MAIL_API_KEY</code> is not set. Add the key from that service (on the server's environment or in <code className="text-slate-300">server/mail.env</code>), then click Send test email.</div>
             : mail.waiting_for_password
               ? <div>Almost there: <code className="text-slate-300">server/mail.env</code> is set up for <b>{mail.host}</b> but has no password yet. Put the email password (for Gmail: an App Password) after <code className="text-slate-300">NEXUS_SMTP_PASSWORD=</code>, save, then click Send test email. Until then, temporary passwords are shown to you here.</div>
               : <div>No email server is set up, so welcome and reset emails are saved in <code className="text-slate-300">server/outbox</code> and you see each temporary password once to hand over. To email them, fill in <code className="text-slate-300">server/mail.env</code> (copy <code className="text-slate-300">server/mail.env.example</code>; see the README).</div>}

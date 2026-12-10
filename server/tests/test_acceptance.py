@@ -638,3 +638,57 @@ def test_analysis_can_be_switched_to_manual(c):
     r = c.post("/api/ideas", headers=emp, json={"title": "Desk booking reminder", "department": "IT", "submit": True,
                                                  "description": "Remind people the day before about the desk they booked."}).json()
     assert r["job"] is not None   # automatic again
+
+
+def test_email_over_https_api(c, monkeypatch):
+    nisha = login(c, "nisha@nexus.demo")
+    calls = []
+
+    class Resp:
+        def __init__(self, code, body): self.status_code, self._b, self.text = code, body, str(body)
+        def json(self): return self._b
+    answer = {"r": Resp(201, {"messageId": "1"})}
+    monkeypatch.setattr(mailer.httpx, "post", lambda url, **kw: calls.append((url, kw)) or answer["r"])
+    mailer.MAIL_ENV.write_text("NEXUS_MAIL_API=brevo\nNEXUS_MAIL_FROM=Nexus <me@gmail.com>\n"
+                               "NEXUS_SMTP_HOST=smtp.gmail.com\nNEXUS_SMTP_USER=me@gmail.com\nNEXUS_SMTP_PASSWORD=x\n", encoding="utf-8")
+    try:
+        st = c.get("/api/admin/email-status", headers=nisha).json()   # API chosen, key missing: not on yet
+        assert st["smtp_configured"] is False and st["waiting_for_password"] and st["method"] == "brevo"
+        mailer.MAIL_ENV.write_text(mailer.MAIL_ENV.read_text() + "NEXUS_MAIL_API_KEY=xkeysib-test\n", encoding="utf-8")
+        st = c.get("/api/admin/email-status", headers=nisha).json()
+        assert st["smtp_configured"] is True and st["host"] == "Brevo (HTTPS API)" and "key" not in str(st).lower().replace("api_key", "")
+        out = c.post("/api/admin/users", headers=nisha, json={"name": "Api Mail", "email": "api.mail@nexus.demo", "role": "employee"}).json()
+        assert out["delivery"] == "sent" and "temporary_password" not in out       # emailed, not shown
+        url, kw = calls[-1]
+        assert url == "https://api.brevo.com/v3/smtp/email" and kw["headers"]["api-key"] == "xkeysib-test"
+        assert kw["json"]["sender"] == {"name": "Nexus", "email": "me@gmail.com"} and kw["json"]["to"] == [{"email": "api.mail@nexus.demo"}]
+        assert "Temporary password" in kw["json"]["textContent"]
+        # a sender the service has not verified: explained, and the admin sees the password instead
+        answer["r"] = Resp(400, {"code": "invalid_parameter", "message": "sender is not valid"})
+        r = c.post("/api/admin/email-test", headers=nisha, json={"to": "x@nexus.demo"}).json()
+        assert r["delivery"] == "failed" and "Verify that address" in r["error"]
+        # Resend uses a Bearer key and a "from" string
+        mailer.MAIL_ENV.write_text("NEXUS_MAIL_API=resend\nNEXUS_MAIL_API_KEY=re_test\nNEXUS_MAIL_FROM=Nexus <me@x.io>\n", encoding="utf-8")
+        answer["r"] = Resp(200, {"id": "1"})
+        assert c.post("/api/admin/email-test", headers=nisha, json={"to": "y@nexus.demo"}).json()["delivery"] == "sent"
+        url, kw = calls[-1]
+        assert url == "https://api.resend.com/emails" and kw["headers"]["Authorization"] == "Bearer re_test" and kw["json"]["from"] == "Nexus <me@x.io>"
+        mailer.MAIL_ENV.write_text("NEXUS_MAIL_API=sendgrid\n", encoding="utf-8")
+        assert c.get("/api/admin/email-status", headers=nisha).json()["unknown_api"] == "sendgrid"
+    finally:
+        mailer.MAIL_ENV.unlink()
+
+
+def test_render_uses_brevo_for_email(c, monkeypatch):
+    nisha = login(c, "nisha@nexus.demo")
+    monkeypatch.setenv("RENDER", "true")
+    mailer.MAIL_ENV.write_text("NEXUS_SMTP_HOST=smtp.gmail.com\nNEXUS_SMTP_USER=me@gmail.com\nNEXUS_SMTP_PASSWORD=x\n", encoding="utf-8")
+    try:
+        st = c.get("/api/admin/email-status", headers=nisha).json()   # SMTP cannot leave Render: Brevo, key missing
+        assert st["method"] == "brevo" and st["smtp_configured"] is False and st["waiting_for_password"]
+        mailer.MAIL_ENV.write_text(mailer.MAIL_ENV.read_text() + "NEXUS_MAIL_API_KEY=xkeysib-test\n", encoding="utf-8")
+        assert c.get("/api/admin/email-status", headers=nisha).json()["host"] == "Brevo (HTTPS API)"
+        monkeypatch.delenv("RENDER")                                   # elsewhere SMTP is used as before
+        assert c.get("/api/admin/email-status", headers=nisha).json()["method"] == "smtp"
+    finally:
+        mailer.MAIL_ENV.unlink()
