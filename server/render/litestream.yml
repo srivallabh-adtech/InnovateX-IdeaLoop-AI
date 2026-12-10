@@ -1,6 +1,20 @@
 # Litestream (open source, Apache-2.0, https://litestream.io): streams every change of the SQLite
 # database to an S3-compatible bucket and restores it when Render starts the server on a fresh disk.
 # Values come from the environment (Litestream expands ${VAR}); render/start.sh sets them.
+
+# Background housekeeping kept slow: Backblaze B2's free tier allows 2,500 list calls a day, and the
+# defaults (L0 check every 15s, L1 compaction every 30s) list about 8 times a minute even when idle.
+# Changes are still uploaded within about a second (sync-interval); uploads are free on B2.
+l0-retention: 5m
+l0-retention-check-interval: 5m
+levels:
+  - interval: 10m
+  - interval: 1h
+  - interval: 6h
+snapshot:
+  interval: 24h
+  retention: 24h
+
 dbs:
   - path: ${NEXUS_DB}
     replica:
