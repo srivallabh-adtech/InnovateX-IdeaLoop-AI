@@ -116,6 +116,46 @@ function ServiceCard({ svc, saved, settings }: { svc: Service; saved: Saved; set
   );
 }
 
+const MODES = [
+  { k: "auto", l: "Automatic", d: "Every submitted idea is analysed straight away (about 4 AI calls each). Drafts only on request." },
+  { k: "manual", l: "Manual", d: "Nothing is analysed until someone clicks Analyze on the idea. Saves tokens when many ideas come in." },
+] as const;
+
+/** Admin toggle: analyse ideas as soon as they are submitted, or only when someone clicks Analyze. */
+function AnalysisCard() {
+  const { toast } = useApp();
+  const qc = useQueryClient();
+  const { data } = useQuery<{ mode: string }>({ queryKey: ["analysis-mode"], queryFn: () => api("/settings/analysis") });
+  const [busy, setBusy] = useState(false);
+  const pick = async (mode: string) => {
+    if (busy || mode === data?.mode) return;
+    setBusy(true);
+    try {
+      await api("/admin/analysis-settings", { method: "PUT", body: { mode } });
+      toast({ title: mode === "auto" ? "Automatic analysis on" : "Manual analysis on",
+        body: mode === "auto" ? "New submissions are analysed straight away." : "Ideas wait until someone clicks Analyze.", tone: "ok" });
+    } catch (e: any) { toast({ title: "Could not save", body: e.message, tone: "bad" }); }
+    finally { setBusy(false); qc.invalidateQueries({ queryKey: ["analysis-mode"] }); }
+  };
+  return (
+    <Panel title="When are ideas analysed?" className="mb-4">
+      {!data ? <Spinner /> : (
+        <div className="grid gap-2 md:grid-cols-2" role="radiogroup">
+          {MODES.map((m) => (
+            <button key={m.k} role="radio" aria-checked={data.mode === m.k} disabled={busy} onClick={() => pick(m.k)}
+              className={clsx("cursor-pointer rounded-xl border p-3 text-left transition",
+                data.mode === m.k ? "border-hud/60 bg-hud/10" : "border-ink-700 hover:border-hud/40")}>
+              <div className="flex items-center gap-2 text-sm font-semibold text-white">
+                <span className={clsx("grid h-4 w-4 place-items-center rounded-full border", data.mode === m.k ? "border-hud" : "border-slate-500")}>
+                  {data.mode === m.k && <span className="h-2 w-2 rounded-full bg-hud" />}</span>{m.l}</div>
+              <div className="mt-1 text-xs text-slate-400">{m.d}</div>
+            </button>))}
+        </div>)}
+      <p className="mt-2 text-[11px] text-slate-500">Applies to new submissions, edits, Excel imports and automatic retries. The Analyze button on each idea always works.</p>
+    </Panel>
+  );
+}
+
 export default function AISettings() {
   const { user } = useApp();
   const isAdmin = user?.role === "admin";
@@ -134,6 +174,7 @@ export default function AISettings() {
               {status.ready ? `AI ready: ${status.generation_model} for text, ${status.embedding_model} for embeddings.` : status.mode}
             </div>
           )}
+          <AnalysisCard />
           <div className="grid gap-4 xl:grid-cols-3">
             {SERVICES.map((s) => <ServiceCard key={s.id} svc={s} saved={data.services[s.id]} settings={data} />)}
           </div>

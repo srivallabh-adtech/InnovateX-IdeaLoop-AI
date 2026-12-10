@@ -28,7 +28,7 @@ Full flow, endpoints and rules: [docs/HOW-IT-WORKS.md](docs/HOW-IT-WORKS.md).
 | Qwen3-4B-Instruct-2507 (Q4_K_M) | 2.5 GB | server, port 8091 | evaluation, quick score, duplicate judgement, suggestions, fusion, structuring voice text, ROI assumptions, Ask AI |
 | all-MiniLM-L6-v2 (Q8_0) | 25 MB | server, port 8092 | embeddings for duplicate search |
 | Whisper small.en (faster-whisper, int8) | 465 MB | inside the server process | speech-to-text |
-| Qwen2.5-Coder-3B-Instruct (Q4_K_M) | 2.1 GB | desktop app, port 18091 | coding agent; voice structuring when the server AI is busy |
+| Qwen2.5-Coder-3B-Instruct (Q4_K_M) | 2.1 GB | desktop app, port 18091 (optional) | coding agent if *Built-in* is picked; voice structuring when the server AI is busy and it is running |
 
 These are the defaults. On **AI Settings** an admin can give each server AI service (text model, embeddings, speech-to-text) its own provider instead: pick a preset or any OpenAI-compatible address, paste an API key, **Test connection** (it lists the provider's models), **Save**. A service set to a provider sends idea text, or voice recordings, to that provider. The built-in models are then not downloaded or started for that service. Claude is available through OpenRouter.
 
@@ -93,7 +93,9 @@ Options: `-LocalOnly` (this machine only, no firewall rules), `-Uninstall` (remo
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\scripts\build-desktop.ps1 -Server http://<server-name>:8000
 ```
-Creates `desktop\dist\Nexus-Desktop-1.0.0-win-x64-offline.zip` (2.3 GB, its AI inside). Employees unzip it anywhere and run `Nexus Desktop.exe`: no install, no admin rights, no download. It is a zip because the Windows installer format (NSIS) cannot hold the 2 GB model.
+Creates `desktop\dist\Nexus-Desktop-1.0.0-win-x64.zip` (~150 MB). Employees unzip it anywhere and run `Nexus Desktop.exe`: no install, no admin rights. Its coding agent and voice use the server's AI, as set on **AI Settings** (e.g. Gemini); API keys stay on the server. If someone picks *Built-in* as the agent model, that PC downloads the 2 GB local model once.
+
+Add `-Offline` for `Nexus-Desktop-1.0.0-win-x64-offline.zip` (2.3 GB) with llama.cpp and the model inside, for PCs that must run the agent with no server AI and no download. It is a zip because the Windows installer format (NSIS) cannot hold the 2 GB model.
 
 | Script | Run on | Purpose |
 |---|---|---|

@@ -7,6 +7,7 @@ import { usePathname, useRouter } from "next/navigation";
 import React from "react";
 import { useApp } from "@/app/providers";
 import { api } from "@/lib/api";
+import ThemeToggle from "./ThemeToggle";
 import { Avatar } from "./ui";
 
 const NAV = [
@@ -26,14 +27,15 @@ export default function Shell({ children }: { children: React.ReactNode }) {
   const path = usePathname();
   const router = useRouter();
   const { data: ai } = useQuery({ queryKey: ["ai-status"], queryFn: () => api("/ai/status"), refetchInterval: 30000, enabled: !!user });
-  if (path.startsWith("/login") || path.startsWith("/change-password")) return <>{children}</>;
+  if (path.startsWith("/login") || path.startsWith("/change-password"))
+    return <>{children}<ThemeToggle className="fixed top-4 right-4 rounded-lg border border-ink-700 bg-ink-900/70 p-2" /></>;
   if (!user) return null;
   return (
     <div className="hud-bg flex min-h-screen">
       <aside className="sticky top-0 flex h-screen w-60 shrink-0 flex-col border-r border-hud/10 bg-ink-950/70 backdrop-blur">
         <div className="flex items-center gap-3 px-5 pt-5 pb-6">
           <div className="relative grid h-9 w-9 place-items-center">
-            <svg viewBox="0 0 40 40" className="absolute inset-0 spin-slow"><circle cx="20" cy="20" r="18" fill="none" stroke="#22d3ee" strokeOpacity=".5" strokeDasharray="6 5" /></svg>
+            <svg viewBox="0 0 40 40" className="absolute inset-0 spin-slow"><circle cx="20" cy="20" r="18" fill="none" stroke="var(--color-hud)" strokeOpacity=".5" strokeDasharray="6 5" /></svg>
             <Boxes className="h-4.5 w-4.5 text-hud" />
           </div>
           <div>
@@ -46,7 +48,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
             const active = n.href === "/" ? path === "/" : path.startsWith(n.href);
             return (
               <Link key={n.href} href={n.href} className={clsx("group flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-all",
-                active ? "bg-hud/10 text-hud shadow-[inset_2px_0_0_#22d3ee]" : "text-slate-400 hover:bg-ink-800 hover:text-slate-100")}>
+                active ? "bg-hud/10 text-hud shadow-[inset_2px_0_0_var(--color-hud)]" : "text-slate-400 hover:bg-ink-800 hover:text-slate-100")}>
                 <n.icon className="h-4 w-4" />{n.label}
               </Link>
             );
@@ -66,6 +68,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
             <div className="truncate text-sm text-white">{user.name}</div>
             <div className="text-[10px] uppercase tracking-wider text-hud/80">{user.role}</div>
           </div>
+          <ThemeToggle />
           <Link href="/change-password" title="Change password" className="text-slate-500 hover:text-hud"><KeyRound className="h-4 w-4" /></Link>
           <button title="Sign out" onClick={() => { setUser(null); router.push("/login"); }} className="text-slate-500 hover:text-hud cursor-pointer"><LogOut className="h-4 w-4" /></button>
         </div>

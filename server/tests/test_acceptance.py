@@ -105,10 +105,21 @@ def test_m4_review_workflow_idea_007(c):
     hist = [(x["from"], x["to"]) for x in d["history"]]
     assert ("Under Review", "Needs Revision") in hist and ("Needs Revision", "Submitted") in hist and ("Under Review", "Approved") in hist
     assert any(cm["kind"] == "decision" and "Add rollback plan" in cm["body"] for cm in d["comments"])
+    # the approved idea is a user story; its first tasks are the AI's steps (MVP scope, then next steps)
+    sug = d["suggestions"]["data"]
+    assert [m["title"] for m in d["milestones"]] == (sug["mvp_scope"] + sug.get("next_steps", []))[:10]
+    assert all(m["status"] == "todo" and m["owner_id"] == d["author"]["id"] for m in d["milestones"])
 
 
 def test_m5_execute_and_measure(c):
     emp, adm = login(c, "meera@nexus.demo"), login(c, "nisha@nexus.demo")
+    # people own the task list: the AI's first tasks can be edited or deleted, and they do not come back
+    first = c.get("/api/ideas/IDEA-007", headers=emp).json()["milestones"]
+    assert first and c.patch(f"/api/milestones/{first[0]['id']}", headers=emp, json={"title": "Renamed task"}).json()["title"] == "Renamed task"
+    for m in first:
+        assert c.delete(f"/api/milestones/{m['id']}", headers=emp).status_code == 200
+    c.get("/api/tickets", headers=emp)
+    assert c.get("/api/ideas/IDEA-007", headers=emp).json()["milestones"] == []
     m1 = c.post("/api/ideas/IDEA-007/milestones", headers=emp, json={"title": "Masking rules", "owner_id": 4, "due_date": "2026-12-20"}).json()
     c.post("/api/ideas/IDEA-007/milestones", headers=emp, json={"title": "Pilot on QA refresh"})
     assert c.patch(f"/api/milestones/{m1['id']}", headers=emp, json={"status": "done"}).status_code == 200
@@ -125,6 +136,14 @@ def test_m5_execute_and_measure(c):
     assert c.get("/api/ideas/IDEA-007", headers=emp).json()["status"] == "Implemented"
     k = c.get("/api/dashboard", headers=adm).json()["kpis"]
     assert k["implemented"] >= 1 and k["approved"] >= 1
+    # the board: employees see only their own stories (or ones assigned to them); admins see all
+    everyone = c.get("/api/tickets", headers=adm).json()
+    for email in ("meera@nexus.demo", "aarav@nexus.demo"):
+        me = sign_in(c, email).json()["user"]["id"]
+        mine = c.get("/api/tickets", headers=login(c, email)).json()
+        assert all(me in (t["idea"]["author_id"], t["assignee_id"]) for t in mine)
+        assert len(mine) == sum(1 for t in everyone if me in (t["idea"]["author_id"], t["assignee_id"]))
+    assert any(t["idea_id"] == "IDEA-007" for t in c.get("/api/tickets", headers=emp).json())
 
 
 def test_excel_import_flags_duplicates(c):
@@ -228,9 +247,16 @@ def test_permissions_by_role(c):
     assert d["can"] == {"edit": False, "analyze": False, "link": False, "execute": False, "twin": False}
     assert c.get("/api/ideas/IDEA-005", headers=nisha).json()["can"]["edit"] is True
     assert c.get("/api/ideas/IDEA-005", headers=vikram).json()["can"]["link"] is True
-    # re-running analysis and saving the twin: author or staff
+    # re-running analysis: author or staff
     assert c.post("/api/ideas/IDEA-005/analyze", headers=aarav).status_code == 403
-    assert c.put("/api/ideas/IDEA-005/twin", headers=aarav, json={}).status_code == 403
+    # the ROI (digital twin): admins only, not even the author or a reviewer; analysis never sets it
+    roi = {"employees_affected": 20, "hours_saved_per_employee_week": 1, "adoption_rate": 0.5,
+           "hourly_cost": 40, "implementation_cost": 10000, "annual_run_cost": 1000}
+    assert c.put("/api/ideas/IDEA-005/twin", headers=aarav, json=roi).status_code == 403
+    assert c.put("/api/ideas/IDEA-005/twin", headers=vikram, json=roi).status_code == 403
+    assert c.get("/api/ideas/IDEA-005", headers=vikram).json()["can"]["twin"] is False
+    assert c.get("/api/ideas/IDEA-005", headers=nisha).json()["can"]["twin"] is True
+    assert c.put("/api/ideas/IDEA-005/twin", headers=nisha, json=roi).json()["assumptions"]["employees_affected"] == 20
     # overlap links: someone else's ideas cannot be confirmed by an unrelated employee
     rel = c.get("/api/ideas/IDEA-001", headers=aarav).json()["related"][0]["rel_id"]
     rohan = login(c, "rohan@nexus.demo")
@@ -337,6 +363,54 @@ def test_ai_settings_test_button(c, monkeypatch, restore_ai_settings):
     assert r.status_code == 200 and seen["cfg"]["base_url"] == "http://localhost:11434/v1"   # a model is optional when testing
     assert c.post("/api/admin/ai-settings/test", headers=admin, json={"service": "chat", "provider": "openai"}).status_code == 422   # no key
     assert c.post("/api/admin/ai-settings/test", headers=login(c, "aarav@nexus.demo"), json={"service": "chat", "provider": "ollama"}).status_code == 403
+
+
+def test_drafts_are_analysed_only_on_request(c):
+    """Saving or editing a draft uses no AI; the Analyze button does; submitting is analysed automatically."""
+    h = login(c, "aarav@nexus.demo")
+    idea = {"title": "Printer queue on a dashboard", "department": "IT",
+            "description": "Show the office printer queue on a dashboard so nobody walks over for nothing."}
+    r = c.post("/api/ideas", headers=h, json=idea | {"submit": False}).json()
+    iid = r["idea"]["id"]
+    assert r["job"] is None and c.get(f"/api/ideas/{iid}", headers=h).json()["ai_status"] == "idle"
+    r = c.patch(f"/api/ideas/{iid}", headers=h, json={"description": idea["description"] + " Also show toner levels."}).json()
+    assert r["job"] is None   # editing a draft: still no analysis
+    job = c.post(f"/api/ideas/{iid}/analyze", headers=h).json()   # the Analyze button
+    for _ in range(60):
+        if c.get(f"/api/jobs/{job['id']}", headers=h).json()["status"] in ("done", "failed"):
+            break
+        time.sleep(0.5)
+    d = c.get(f"/api/ideas/{iid}", headers=h).json()
+    assert d["ai_status"] == "ready" and d["evaluation"] and d["status"] == "Draft"
+    assert d["twin"] is None and d["can"]["twin"] is False   # no AI-guessed ROI; only an admin sets it, not the author
+    r = c.post("/api/ideas", headers=h, json=idea | {"title": "Printer queue dashboard, submitted", "submit": True}).json()
+    assert r["job"] is not None   # submitted: analysed automatically
+
+    # editing a draft in the capture form: the duplicate check leaves the idea itself out
+    text = {"title": idea["title"], "description": idea["description"] + " Also show toner levels."}
+    own = lambda ex: [m["id"] for m in c.post("/api/similar/preview", headers=h, json=text | {"exclude": ex}).json()["matches"]]
+    assert iid in own("") and iid not in own(iid.lower())
+    c.patch(f"/api/ideas/{iid}", headers=h, json={"title": "Printer queue on a shared dashboard"})   # changed since its analysis
+    assert c.post(f"/api/ideas/{iid}/submit", headers=h).json()["job"] is not None   # submit says which job to follow
+
+
+def test_voice_fills_the_form_or_just_one_field(c, monkeypatch):
+    """The big mic: transcript + AI-structured fields. A field's mic (structure=false): only the words."""
+    import types
+    import numpy as np
+    from app import ai, main
+    monkeypatch.setattr(main, "_decode_audio", lambda path: np.zeros(16000, dtype=np.float32))
+    seg = types.SimpleNamespace(text=" Book staging servers from a calendar. ")
+    monkeypatch.setattr(main, "_get_whisper", lambda: types.SimpleNamespace(transcribe=lambda *a, **k: ([seg], None)))
+    calls = []
+    monkeypatch.setattr(ai, "structure_transcript", lambda text, dept="": calls.append(text) or ai.StructuredIdea(
+        title="Staging booking calendar", department="Engineering", description=text, expected_impact="Fewer clashes"))
+    h = login(c, "aarav@nexus.demo")
+    send = lambda **extra: c.post("/api/speech/transcribe", headers=h, files={"audio": ("a.webm", b"x", "audio/webm")}, data=extra)
+    r = send().json()
+    assert r["text"] == "Book staging servers from a calendar." and r["idea"]["title"] == "Staging booking calendar" and len(calls) == 1
+    r = send(structure="false").json()
+    assert r == {"text": "Book staging servers from a calendar.", "idea": None, "ai_error": None} and len(calls) == 1   # no AI call
 
 
 def test_session_length_is_configurable(monkeypatch):
@@ -535,3 +609,32 @@ def test_email_settings_file_and_test_email(c, monkeypatch):
         assert out["delivery"] == "failed" and "App Password" in out["note"] and out["temporary_password"]
     finally:
         mailer.MAIL_ENV.unlink()
+
+
+def test_analysis_can_be_switched_to_manual(c):
+    """Admin toggle: in manual mode submitting (or importing) uses no AI until someone clicks Analyze."""
+    adm, emp = login(c, "nisha@nexus.demo"), login(c, "aarav@nexus.demo")
+    assert c.get("/api/settings/analysis", headers=emp).json()["mode"] == "auto"
+    assert c.put("/api/admin/analysis-settings", headers=emp, json={"mode": "manual"}).status_code == 403
+    assert c.put("/api/admin/analysis-settings", headers=adm, json={"mode": "sometimes"}).status_code == 422
+    try:
+        assert c.put("/api/admin/analysis-settings", headers=adm, json={"mode": "manual"}).json()["mode"] == "manual"
+        assert c.get("/api/settings/analysis", headers=emp).json()["mode"] == "manual"
+        idea = {"title": "Meeting room finder bot", "department": "IT",
+                "description": "A chat bot that finds a free meeting room for the next hour and books it."}
+        r = c.post("/api/ideas", headers=emp, json=idea | {"submit": True}).json()
+        iid = r["idea"]["id"]
+        assert r["job"] is None and r["idea"]["status"] == "Submitted"
+        assert c.get(f"/api/ideas/{iid}", headers=emp).json()["ai_status"] == "idle"
+        d = c.post("/api/ideas", headers=emp, json=idea | {"title": "Meeting room finder, draft", "submit": False}).json()
+        assert c.post(f"/api/ideas/{d['idea']['id']}/submit", headers=emp).json()["job"] is None
+        rows = [idea | {"title": f"Imported room finder {n}", "submit": True} for n in range(2)]
+        made = c.post("/api/import/commit", headers=emp, json={"rows": rows}).json()["created"]
+        assert all(c.get(f"/api/ideas/{x}", headers=emp).json()["ai_status"] == "idle" for x in made)
+        job = c.post(f"/api/ideas/{iid}/analyze", headers=emp).json()   # the Analyze button still works
+        assert job["kind"] == "analyze"
+    finally:
+        c.put("/api/admin/analysis-settings", headers=adm, json={"mode": "auto"})
+    r = c.post("/api/ideas", headers=emp, json={"title": "Desk booking reminder", "department": "IT", "submit": True,
+                                                 "description": "Remind people the day before about the desk they booked."}).json()
+    assert r["job"] is not None   # automatic again

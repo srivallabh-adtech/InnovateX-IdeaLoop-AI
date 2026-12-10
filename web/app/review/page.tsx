@@ -15,6 +15,10 @@ export default function Review() {
   const [reason, setReason] = useState<Record<string, string>>({});
   if (!data) return <Spinner />;
   const sorted = [...data].sort((a, b) => (b.score ?? -1) - (a.score ?? -1));
+  const analyze = async (id: string) => {   // manual analysis mode: run it on request
+    try { await api(`/ideas/${id}/analyze`, { method: "POST" }); toast({ title: `${id}: analysis queued`, tone: "hud" }); qc.invalidateQueries(); }
+    catch (e: any) { toast({ title: "Could not analyse", body: e.message, tone: "bad" }); }
+  };
   const act = async (id: string, status: string) => {
     try { await api(`/ideas/${id}/decision`, { body: { status, reason: reason[id] || "" } }); toast({ title: `${id} → ${status}`, tone: "ok" }); qc.invalidateQueries(); }
     catch (e: any) { toast({ title: "Not allowed", body: e.message, tone: "bad" }); }
@@ -36,7 +40,8 @@ export default function Review() {
                 <div className="flex w-full flex-col gap-1.5 md:w-[420px]">
                   <div className="flex items-center gap-1.5">
                     {i.recommendation && <Badge tone={i.recommendation === "approve" ? "ok" : i.recommendation === "revise" ? "warn" : "slate"}>AI suggests: {i.recommendation}</Badge>}
-                    {i.ai_status !== "ready" && <Badge tone="hud">AI {i.ai_status}</Badge>}
+                    {i.ai_status !== "ready" && <Badge tone="hud">{i.ai_status === "idle" ? "Not analysed yet" : `AI ${i.ai_status}`}</Badge>}
+                    {["idle", "stale", "failed"].includes(i.ai_status) && <Button size="sm" variant="ghost" onClick={() => analyze(i.id)}><RefreshCw className="h-3 w-3" />Analyze</Button>}
                   </div>
                   <input placeholder="Reason / feedback" className="text-xs" value={reason[i.id] || ""} onChange={(e) => setReason({ ...reason, [i.id]: e.target.value })} />
                   <div className="flex flex-wrap gap-1.5">

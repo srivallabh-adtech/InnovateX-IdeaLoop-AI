@@ -4,6 +4,7 @@ const fs = require("fs");
 const path = require("path");
 const { Agent } = require("./agent");
 const localai = require("./localai");
+const tts = require("./tts");
 
 app.commandLine.appendSwitch("disable-renderer-backgrounding"); // keep live socket + agent snappy
 const SETTINGS = () => path.join(app.getPath("userData"), "settings.json");
@@ -50,12 +51,17 @@ app.whenReady().then(() => {
   session.defaultSession.setPermissionRequestHandler((_wc, perm, cb) => cb(perm === "media" || perm === "notifications"));
   createWindow();
   localai.onState((st) => win?.webContents.send("localai:state", st));
-  if (readSettings().agentAI !== "server") localai.boot();   // first run: downloads the model once
+  // The coding agent uses the Nexus server's AI (whatever the admin set in AI Settings) unless this PC
+  // chose "Built-in"; only then is the local model started (and downloaded once if this build lacks it).
+  if (readSettings().agentAI === "builtin") localai.boot();
   app.on("activate", () => BrowserWindow.getAllWindows().length === 0 && createWindow());
 });
 app.on("window-all-closed", () => { for (const a of agents.values()) a.stop(); localai.stop(); if (process.platform !== "darwin") app.quit(); });
-app.on("will-quit", () => localai.stop());
+app.on("will-quit", () => { localai.stop(); tts.stop(); });
 
+// spoken replies with Windows' own voices (e.g. Microsoft Heera, English India); see tts.js
+ipcMain.handle("tts:voices", () => tts.voices().catch(() => []));
+ipcMain.handle("tts:synth", (_e, { text, voice }) => tts.synth(text, voice));
 ipcMain.handle("localai:state", () => localai.state());
 ipcMain.handle("localai:boot", () => localai.boot());
 ipcMain.handle("localai:structure", (_e, { text, department }) => localai.structure(text, department));
@@ -87,7 +93,7 @@ ipcMain.handle("open:folder", (_e, p) => shell.openPath(p));
 
 ipcMain.handle("agent:start", async (_e, opts) => {
   if (agents.get(opts.ticketId)?.running) return { ok: false, error: "Agent already running for this ticket" };
-  const useBuiltIn = readSettings().agentAI !== "server";
+  const useBuiltIn = readSettings().agentAI === "builtin";
   const agent = new Agent({ ...opts, llm: useBuiltIn ? localai.chat : null, emit: (ev) => win?.webContents.send("agent:event", { ticketId: opts.ticketId, ...ev }) });
   agents.set(opts.ticketId, agent);
   agent.run()
@@ -96,4 +102,11 @@ ipcMain.handle("agent:start", async (_e, opts) => {
   return { ok: true };
 });
 ipcMain.handle("agent:stop", (_e, ticketId) => { agents.get(ticketId)?.stop(); return { ok: true }; });
+// a message from the prompt box while the agent runs (it reads it at its next step)
+ipcMain.handle("agent:say", (_e, { ticketId, text }) => {
+  const a = agents.get(ticketId);
+  if (!a?.running) return { ok: false, error: "The agent is not running" };
+  a.say(text);
+  return { ok: true };
+});
 ipcMain.handle("agent:approve", (_e, { ticketId, id, ok }) => { agents.get(ticketId)?.resolveApproval(id, ok); return { ok: true }; });

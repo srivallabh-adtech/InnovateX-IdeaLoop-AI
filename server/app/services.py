@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from . import ai
 from .hub import hub
 from .models import (Activity, Comment, Evaluation, Idea, ImpactMetric, Job, Milestone,
-                     Relationship, Revision, SessionLocal, StatusChange, Suggestion, Ticket,
+                     Relationship, Revision, SessionLocal, Setting, StatusChange, Suggestion, Ticket,
                      User, now)
 
 STATUSES = ["Draft", "Submitted", "Under Review", "Needs Revision", "Parked", "Rejected",
@@ -126,6 +126,34 @@ def metric_dict(m: ImpactMetric) -> dict:
             "attainment_pct": round(delta_r / delta_p * 100, 1) if delta_r is not None and delta_p else None}
 
 
+MAX_SEEDED_TASKS = 10
+
+
+def seed_tasks(s: Session, idea: Idea, t: Ticket) -> int:
+    """An approved idea is a user story; its first tasks are the steps the AI analysis already wrote
+    (MVP scope, then next steps). Done once per ticket: tasks people delete later do not come back."""
+    if t.tasks_seeded:
+        return 0
+    if s.query(Milestone).filter(Milestone.idea_id == idea.id).count():
+        t.tasks_seeded = True   # it already has tasks (added by people or the desktop agent)
+        return 0
+    sug = s.scalars(select(Suggestion).where(Suggestion.idea_id == idea.id).order_by(Suggestion.id.desc())).first()
+    if not sug:
+        return 0                # no AI steps yet: try again later
+    steps, seen = [], set()
+    for x in list(sug.data.get("mvp_scope") or []) + list(sug.data.get("next_steps") or []):
+        title = " ".join(str(x).split())[:200]
+        if title and title.lower() not in seen:
+            seen.add(title.lower())
+            steps.append(title)
+    for n, title in enumerate(steps[:MAX_SEEDED_TASKS]):
+        s.add(Milestone(idea_id=idea.id, title=title, owner_id=idea.author_id, status="todo", order=n))
+    t.tasks_seeded = True
+    if steps:
+        log(s, "milestone", f"{min(len(steps), MAX_SEEDED_TASKS)} tasks for {idea.id} taken from the AI's steps", idea.id, "Nexus AI")
+    return len(steps[:MAX_SEEDED_TASKS])
+
+
 def progress(milestones: list[dict]) -> int:
     if not milestones:
         return 0
@@ -200,6 +228,7 @@ def transition(s: Session, idea: Idea, to: str, actor: User, reason: str = "") -
         s.add(t)
         s.flush()
         log(s, "ticket", f"Ticket NX-{100 + t.id} created for {idea.id} '{idea.title}'", idea.id, actor.name)
+        seed_tasks(s, idea, t)
     elif t and to in TICKET_FOR_STATUS:
         t.state = TICKET_FOR_STATUS[to]
     s.flush()
@@ -223,6 +252,31 @@ def save_revision(s: Session, idea: Idea, actor: User, title: str, description: 
     s.add(Revision(idea_id=idea.id, number=idea.revision, title=title, description=description,
                    expected_impact=impact, note=note or "Revision", author_id=actor.id))
     log(s, "revision", f"{idea.id} revised to r{idea.revision}" + (f" ({note})" if note else ""), idea.id, actor.name)
+
+
+# ----------------------------------------------------------------- analysis mode (admin toggle)
+ANALYSIS_MODES = ("auto", "manual")
+
+
+def analysis_mode(s: Session) -> str:
+    """auto: a submitted idea is analysed straight away. manual: only when someone clicks Analyze,
+    so nobody can spend the AI budget just by submitting (or importing) many ideas."""
+    row = s.get(Setting, "analysis")
+    mode = (row.value or {}).get("mode") if row else None
+    return mode if mode in ANALYSIS_MODES else "auto"
+
+
+def auto_analysis(s: Session) -> bool:
+    return analysis_mode(s) == "auto"
+
+
+def set_analysis_mode(s: Session, mode: str, user_id: int | None) -> None:
+    row = s.get(Setting, "analysis")
+    if not row:
+        row = Setting(key="analysis", value={})
+        s.add(row)
+    row.value = {**(row.value or {}), "mode": mode}   # a new dict, so the JSON column is saved
+    row.updated_by = user_id
 
 
 # ----------------------------------------------------------------- AI jobs
@@ -320,10 +374,8 @@ def run_analyze(s: Session, j: Job):
                      [{"id": c["id"], "title": c["title"]} for c in cands])
     e = Evaluation(idea_id=i.id, revision=i.revision, **ev)
     s.add(e)
-    if not i.twin:
-        _step(s, j, "Estimating ROI assumptions for the digital twin", 65)
-        i.twin = ai.digital_twin(ai.suggest_twin_assumptions(i.title, i.description, i.expected_impact))
-    _step(s, j, "Generating improvement suggestions", 80)
+    # no ROI here: an admin sets the digital twin's numbers (Ask AI there is optional, on request)
+    _step(s, j, "Generating improvement suggestions", 75)
     sug, model = ai.suggest(i.title, i.department, i.description, i.expected_impact, ev)
     s.add(Suggestion(idea_id=i.id, revision=i.revision, data=sug, model=model))
     i.ai_status = "ready"
@@ -401,7 +453,10 @@ def retry_loop(every: float = 60.0):
             if not ai.ai_status()["ready"]:
                 continue
             with SessionLocal() as s:
-                for i in s.scalars(select(Idea).where(Idea.ai_status == "failed")):
+                if not auto_analysis(s):   # manual mode: a failed analysis waits for someone to click Analyze
+                    continue
+                # drafts are analysed only on request, so a failed one is not retried automatically
+                for i in s.scalars(select(Idea).where(Idea.ai_status == "failed", Idea.status != "Draft")):
                     enqueue(s, "analyze", i.id)
         except Exception:
             traceback.print_exc()

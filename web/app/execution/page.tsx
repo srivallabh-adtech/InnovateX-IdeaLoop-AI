@@ -42,8 +42,8 @@ export default function Execution() {
           <Panel title="Change vs baseline · planned vs realized (same unit & period)">
             {chart.length ? <ResponsiveContainer width="100%" height={260}>
               <BarChart data={chart} margin={{ left: -10 }}>
-                <CartesianGrid stroke="#16223a" vertical={false} /><XAxis dataKey="name" stroke="#475569" fontSize={10} /><YAxis stroke="#475569" fontSize={11} />
-                <Tooltip contentStyle={{ background: "#070c16", border: "1px solid #22d3ee44", borderRadius: 10, fontSize: 12 }} /><Legend wrapperStyle={{ fontSize: 11 }} />
+                <CartesianGrid stroke="var(--chart-grid)" vertical={false} /><XAxis dataKey="name" stroke="var(--chart-axis)" fontSize={10} /><YAxis stroke="var(--chart-axis)" fontSize={11} />
+                <Tooltip contentStyle={{ background: "var(--chart-tip-bg)", border: "1px solid var(--chart-tip-border)", borderRadius: 10, fontSize: 12 }} /><Legend wrapperStyle={{ fontSize: 11 }} />
                 <Bar dataKey="planned" fill="#22d3ee" radius={[4, 4, 0, 0]} /><Bar dataKey="realized" fill="#34d399" radius={[4, 4, 0, 0]} />
               </BarChart></ResponsiveContainer> : <Empty>Record planned and realized metrics to see the comparison.</Empty>}
           </Panel>

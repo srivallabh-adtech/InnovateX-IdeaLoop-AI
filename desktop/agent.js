@@ -1,7 +1,8 @@
 // Nexus implementation agent (runs in the Electron main process).
-// Plan -> act loop with a small, sandboxed tool set. The LLM is the desktop's built-in model
-// (llama.cpp + Qwen2.5-Coder-3B, see localai.js) or, if the user picks it, the Nexus server's
-// Qwen3-4B via /api/agent/chat. Every reply is schema-constrained JSON.
+// Plan -> act loop with a small, sandboxed tool set. The LLM is, by default, the Nexus server's AI via
+// /api/agent/chat (whatever provider the admin set in AI Settings, e.g. Gemini; the API key stays on the
+// server) or, if the user picks "Built-in", this PC's llama.cpp + Qwen2.5-Coder-3B (see localai.js).
+// Every reply is schema-constrained JSON.
 const fs = require("fs");
 const path = require("path");
 const { spawn } = require("child_process");
@@ -54,8 +55,12 @@ a quoted string; use "\\n" escapes, triple quotes, or build the expected value w
 "milestone" is only bookkeeping: mark one "done" right after you have built and checked it, never repeat it.`;
 
 class Agent {
-  constructor({ server, token, ticketId, ideaId, workspace, autoRun = false, resolveOnFinish = true, emit, llm = null }) {
+  constructor({ server, token, ticketId, ideaId, workspace, autoRun = false, resolveOnFinish = true, emit, llm = null,
+                instruction = "", followUp = false }) {
     Object.assign(this, { server: server.replace(/\/$/, ""), token, ticketId, ideaId, workspace: path.resolve(workspace), autoRun, resolveOnFinish, emit, llm });
+    this.instruction = String(instruction || "").trim().slice(0, 2000);   // typed in the prompt box before Start
+    this.followUp = !!followUp && !!this.instruction;                    // a request after an earlier run, same folder
+    this.inbox = [];                                                     // messages typed while the agent runs
     this.running = false;
     this.stopped = false;
     this.approvals = new Map();
@@ -76,6 +81,13 @@ class Agent {
   }
   ev(type, data = {}) { this.emit({ type, at: Date.now(), ...data }); }
   stop() { this.stopped = true; for (const [, r] of this.approvals) r(false); this.approvals.clear(); }
+  /** A message from the prompt box while the agent runs: read at its next step. */
+  say(text) {
+    const t = String(text || "").trim().slice(0, 2000);
+    if (!t) return;
+    this.inbox.push(t);
+    this.note(`Instruction from the user: ${t}`).catch(() => {});
+  }
   resolveApproval(id, ok) { const r = this.approvals.get(id); if (r) { this.approvals.delete(id); r(ok); } }
 
   safePath(p) {
@@ -110,7 +122,11 @@ class Agent {
       idea.suggestions?.data?.mvp_scope ? `Approved MVP scope: ${idea.suggestions.data.mvp_scope.join("; ")}` : "",
       idea.suggestions?.data?.success_metrics ? `Success metrics: ${idea.suggestions.data.success_metrics.map((m) => `${m.metric} ${m.baseline}->${m.target} ${m.unit}`).join("; ")}` : "",
       idea.evaluation?.boardroom?.approval_conditions?.length ? `Approval conditions: ${idea.evaluation.boardroom.approval_conditions.join("; ")}` : "",
+      this.instruction && !this.followUp ? `INSTRUCTIONS FROM THE USER (follow these; they override the defaults): ${this.instruction}` : "",
     ].filter(Boolean).join("\n");
+    if (this.instruction) await this.note(`${this.followUp ? "Follow-up request" : "Instructions"} from the user: ${this.instruction}`).catch(() => {});
+
+    if (this.followUp) return this.act(brief, idea, { summary: `Follow-up: ${this.instruction}`, stack: "as in the workspace", milestones: [] });
 
     // ---- 1. plan -> milestones on the board
     this.ev("phase", { text: "Planning MVP" });
@@ -133,10 +149,9 @@ class Agent {
     }
     if (!Array.isArray(plan.milestones) || !plan.milestones.length) throw new Error("AI returned a plan without milestones; try again.");
     const existing = idea.milestones || [];
-    if (existing.some((m) => m.status === "done")) {
-      this.milestones = existing;                       // work already done: keep that plan
+    if (existing.length) {
+      this.milestones = existing;   // the story already has tasks (from the AI steps, edited by people): build those
     } else {
-      for (const m of existing) await this.api(`/milestones/${m.id}`, "DELETE").catch(() => {});   // unstarted old plan
       for (const title of plan.milestones.slice(0, 6)) {
         const m = await this.api(`/ideas/${idea.id}/milestones`, "POST", { title: String(title).slice(0, 190) });
         this.milestones.push(m);
@@ -145,15 +160,38 @@ class Agent {
     plan.milestones = this.milestones.map((m) => m.title);   // the model, the board and the screen see the same list
     this.ev("plan", { plan, model: this.model });
     await this.note(`Plan (${this.model}): ${plan.summary}\nStack: ${plan.stack}\nMilestones: ${this.milestones.map((m, i) => `${i}. ${m.title}`).join(" | ")}`);
+    return this.act(brief, idea, plan);
+  }
 
+  /** The act loop. A follow-up skips planning: it works on the files already in the folder. */
+  async act(brief, idea, plan) {
+    if (this.followUp) {
+      this.milestones = idea.milestones || [];
+      plan.milestones = this.milestones.map((m) => m.title);
+      this.ev("phase", { text: `Follow-up: ${this.instruction}` });
+    }
     // ---- 2. act loop
-    const msgs = [
-      { role: "system", content: SYSTEM },
-      { role: "user", content: `${brief}\n\nPLAN: ${JSON.stringify(plan)}\nMilestones (index: title): ${this.milestones.map((m, i) => `${i}: ${m.title}`).join("; ")}\nWorkspace: ${this.workspace} (currently: ${this.listing(".")})\nBegin.` },
-    ];
+    const start = this.followUp
+      ? `${brief}\n\nFOLLOW-UP REQUEST FROM THE USER: ${this.instruction}\nThe workspace already has earlier work for this idea ` +
+        `(currently: ${this.listing(".")}). Read the files you need first, do ONLY what is asked, keep the existing tests passing, ` +
+        `run them, then call finish with a short summary of what you changed.\n` +
+        (this.milestones.length ? `Story tasks (index: title): ${this.milestones.map((m, i) => `${i}: ${m.title}`).join("; ")}\n` : "") +
+        `Workspace: ${this.workspace}\nBegin.`
+      : `${brief}\n\nPLAN: ${JSON.stringify(plan)}\nMilestones (index: title): ${this.milestones.map((m, i) => `${i}: ${m.title}`).join("; ")}\nWorkspace: ${this.workspace} (currently: ${this.listing(".")})\nBegin.`;
+    const msgs = [{ role: "system", content: SYSTEM }, { role: "user", content: start }];
     let finished = null, badJson = 0, stuck = null, lastSig = "", repeats = 0, stall = 0;
     let print = this.fingerprint(), lastRunOk = false;
     for (let step = 1; step <= MAX_STEPS && !this.stopped; step++) {
+      // messages typed while running: kept in the brief (so they survive context trimming) and shown now
+      while (this.inbox.length) {
+        const t = this.inbox.shift();
+        msgs[1].content += `\nINSTRUCTION FROM THE USER (sent during the run, takes priority over the plan): ${t}`;
+        const say = `INSTRUCTION FROM THE USER (just sent, takes priority over the plan): ${t}\nAdjust what you do next accordingly.`;
+        const last = msgs[msgs.length - 1];
+        if (last.role === "user") last.content += `\n\n${say}`; else msgs.push({ role: "user", content: say });
+        stall = 0; repeats = 0;
+        this.ev("heard", { text: t });
+      }
       let reply, act;
       try {
         reply = await this.chat(this.trim(msgs), STEP_SCHEMA);
@@ -200,6 +238,11 @@ class Agent {
       await this.api(`/tickets/${this.ticketId}`, "PATCH", { agent_state: "idle" });
       await this.note("Agent stopped by the user.");
       this.ev("status", { text: "Stopped", state: "idle" });
+    } else if (finished && this.followUp) {
+      // a follow-up changes what was asked; it does not tick off tasks or move the story by itself
+      await this.api(`/tickets/${this.ticketId}`, "PATCH", { agent_state: "done" });
+      await this.note(`Follow-up done: ${this.instruction}\n${finished.summary || ""}\nHow to run: ${finished.how_to_run || "see README.md"}`);
+      this.ev("done", { text: finished.summary, how_to_run: finished.how_to_run, state: "done", followUp: true });
     } else if (finished) {
       for (const m of this.milestones) if (m.status !== "done") await this.api(`/milestones/${m.id}`, "PATCH", { status: "done" }).catch(() => {});
       await this.api(`/tickets/${this.ticketId}`, "PATCH", { agent_state: "done", ...(this.resolveOnFinish ? { state: "Resolved" } : {}) });

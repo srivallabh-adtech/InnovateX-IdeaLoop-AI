@@ -7,7 +7,8 @@
   "scripts": {
     "start": "electron .",
     "fetch-ai": "node fetch-ai.js",
-    "dist": "node fetch-ai.js && electron-builder --win zip"
+    "dist": "node prep-build.js && electron-builder --win zip",
+    "dist:offline": "node fetch-ai.js && electron-builder --win zip --config electron-builder.offline.js"
   },
   "devDependencies": {
     "electron": "^38.0.0",
@@ -21,6 +22,8 @@
       "preload.js",
       "agent.js",
       "localai.js",
+      "tts.js",
+      "tts.ps1",
       "renderer/**/*"
     ],
     "win": {
@@ -34,32 +37,11 @@
         "to": "runtime/manifest.json"
       },
       {
-        "from": "runtime/llama",
-        "to": "runtime/llama",
-        "filter": [
-          "llama-server.exe",
-          "llama-server-impl.dll",
-          "llama-common.dll",
-          "llama.dll",
-          "mtmd.dll",
-          "ggml*.dll",
-          "libomp.dll",
-          "LICENSE*"
-        ]
-      },
-      {
-        "from": "runtime/models",
-        "to": "runtime/models",
-        "filter": [
-          "*.gguf"
-        ]
-      },
-      {
         "from": "server.json",
         "to": "server.json"
       }
     ],
-    "compression": "store",
-    "artifactName": "Nexus-Desktop-${version}-win-x64-offline.${ext}"
+    "compression": "normal",
+    "artifactName": "Nexus-Desktop-${version}-win-x64.${ext}"
   }
 }

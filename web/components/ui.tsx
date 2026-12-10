@@ -79,7 +79,8 @@ export function Badge({ children, tone = "slate", className }: { children: React
   return <span className={clsx("inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[11px]", t, className)}>{children}</span>;
 }
 
-export const scoreTone = (s?: number | null) => (s == null ? "#64748b" : s >= 70 ? "#34d399" : s >= 50 ? "#22d3ee" : s >= 35 ? "#fbbf24" : "#f87171");
+// CSS variables, so the colours follow the light / dark theme
+export const scoreTone = (s?: number | null) => (s == null ? "var(--color-slate-500)" : s >= 70 ? "var(--color-ok)" : s >= 50 ? "var(--color-hud)" : s >= 35 ? "var(--color-warn)" : "var(--color-bad)");
 
 export function ScoreRing({ value, size = 64, stroke = 6, label }: { value: number | null | undefined; size?: number; stroke?: number; label?: string }) {
   const r = (size - stroke) / 2, c = 2 * Math.PI * r, v = Math.max(0, Math.min(100, value ?? 0));
@@ -87,7 +88,7 @@ export function ScoreRing({ value, size = 64, stroke = 6, label }: { value: numb
   return (
     <div className="relative inline-grid place-items-center" style={{ width: size, height: size }}>
       <svg width={size} height={size} className="-rotate-90">
-        <circle cx={size / 2} cy={size / 2} r={r} stroke="#16223a" strokeWidth={stroke} fill="none" />
+        <circle cx={size / 2} cy={size / 2} r={r} stroke="var(--chart-grid)" strokeWidth={stroke} fill="none" />
         <circle cx={size / 2} cy={size / 2} r={r} stroke={col} strokeWidth={stroke} fill="none" strokeLinecap="round"
           strokeDasharray={c} strokeDashoffset={c - (c * v) / 100} style={{ filter: `drop-shadow(0 0 6px ${col})`, transition: "stroke-dashoffset .8s" }} />
       </svg>
@@ -102,7 +103,7 @@ export function ScoreRing({ value, size = 64, stroke = 6, label }: { value: numb
 export function Avatar({ name, size = 26 }: { name?: string; size?: number }) {
   const init = (name || "?").split(" ").filter(Boolean).slice(-2).map((x) => x[0]).join("").toUpperCase();
   const hue = [...(name || "?")].reduce((a, ch) => a + ch.charCodeAt(0), 0) % 360;
-  return <span title={name} className="inline-grid shrink-0 place-items-center rounded-full font-semibold text-[10px] text-white ring-1 ring-white/10"
+  return <span title={name} className="inline-grid shrink-0 place-items-center rounded-full font-semibold text-[10px] text-[#fff] ring-1 ring-black/10"
     style={{ width: size, height: size, background: `linear-gradient(135deg,hsl(${hue} 70% 45%),hsl(${(hue + 40) % 360} 70% 35%))` }}>{init}</span>;
 }
 

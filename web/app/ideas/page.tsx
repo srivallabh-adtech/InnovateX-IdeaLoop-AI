@@ -50,7 +50,8 @@ function NewIdea({ onDone }: { onDone: (id: string) => void }) {
     setBusy(true);
     try {
       const r = await api("/ideas", { body: { ...f, department: f.department.trim() || user?.department || "General", submit: submitNow, source: "web" } });
-      toast({ title: `${r.idea.id} created`, body: "AI analysis queued", tone: "ok" });
+      toast({ title: `${r.idea.id} ${submitNow ? "submitted" : "saved as draft"}`,
+        body: r.job ? "AI analysis queued" : submitNow ? "Analysis is set to manual: click Analyze on the idea to run it" : "Not analysed until it is submitted (or click Analyze on the idea)", tone: "ok" });
       onDone(r.idea.id);
     } catch (e: any) {
       const se = serverErrors(e);
@@ -220,7 +221,7 @@ export default function Ideas() {
                     <td className="text-slate-400">{i.department}</td>
                     <td><div className="flex items-center gap-2 text-slate-300"><Avatar name={i.author?.name} size={22} /><span className="text-xs">{i.author?.name}</span></div></td>
                     <td><StatusPill status={i.status} /></td>
-                    <td>{i.ai_status === "ready" ? <Badge tone={i.recommendation === "approve" ? "ok" : i.recommendation === "revise" ? "warn" : "slate"}>{i.recommendation}</Badge> : <Badge tone="hud">{i.ai_status}</Badge>}</td>
+                    <td>{i.ai_status === "ready" ? <Badge tone={i.recommendation === "approve" ? "ok" : i.recommendation === "revise" ? "warn" : "slate"}>{i.recommendation}</Badge> : <Badge tone="hud">{i.ai_status === "idle" ? "not analysed" : i.ai_status}</Badge>}</td>
                     <td className="text-xs text-slate-500">{ago(i.updated_at)}</td>
                   </tr>);
               })}
