@@ -58,15 +58,17 @@ export default function CommandCenter() {
     <div className="space-y-4">
       <PageHeader title="Command Center" sub={`Welcome, ${user?.name}. Live innovation telemetry across every department.`} right={<Clock />} />
 
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-8">
+      {/* Hidden for now: Modeled value and Realized value (not yet reliable enough to present).
+          To bring them back, uncomment the two tiles below and set the grid back to md:grid-cols-4 xl:grid-cols-8. */}
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
         <Stat label="Ideas" value={k.total_ideas} sub={`${k.evaluated} AI-evaluated`} icon={<Lightbulb className="h-4 w-4" />} />
         <Stat label="Avg AI score" value={k.avg_score ?? "-"} sub="weighted 0-100" icon={<Cpu className="h-4 w-4" />} />
         <Stat label="Awaiting review" value={k.awaiting_review} tone="warn" sub="submitted + in review" icon={<Hourglass className="h-4 w-4" />} />
         <Stat label="Approved" value={k.approved} tone="ok" sub={`${k.approval_rate}% approval rate`} icon={<CheckCircle2 className="h-4 w-4" />} />
         <Stat label="In execution" value={k.in_progress} tone="violet" sub={`${k.open_tickets} open tickets`} icon={<Rocket className="h-4 w-4" />} />
         <Stat label="Overlaps" value={k.overlaps_found} tone="warn" sub="duplicates / links" icon={<GitMerge className="h-4 w-4" />} />
-        <Stat label="Modeled value" value={money(k.modeled_annual_value)} tone="hud" sub="approved · modeled/yr" icon={<TrendingUp className="h-4 w-4" />} />
-        <Stat label="Realized value" value={money(k.realized_value)} tone="ok" sub={`plan ${money(k.planned_value)}`} icon={<CircleDollarSign className="h-4 w-4" />} />
+        {/* <Stat label="Modeled value" value={money(k.modeled_annual_value)} tone="hud" sub="approved · modeled/yr" icon={<TrendingUp className="h-4 w-4" />} /> */}
+        {/* <Stat label="Realized value" value={money(k.realized_value)} tone="ok" sub={`plan ${money(k.planned_value)}`} icon={<CircleDollarSign className="h-4 w-4" />} /> */}
       </div>
 
       <div className="grid gap-4 xl:grid-cols-[320px_1fr_1fr]">
@@ -117,7 +119,8 @@ export default function CommandCenter() {
         </Panel>
       </div>
 
-      <div className="grid gap-4 xl:grid-cols-3">
+      {/* Impact panel hidden for now: to bring it back, uncomment it below and set this grid back to xl:grid-cols-3. */}
+      <div className="grid gap-4 xl:grid-cols-2">
         <Panel title="Departments · ideas & avg score">
           <ResponsiveContainer width="100%" height={230}>
             <BarChart data={d.departments} margin={{ left: -20 }}>
@@ -139,7 +142,7 @@ export default function CommandCenter() {
             </PieChart>
           </ResponsiveContainer>
         </Panel>
-        <Panel title="Impact · planned vs realized" right={<Badge tone="warn">simulated observations labelled</Badge>}>
+        {/* <Panel title="Impact · planned vs realized" right={<Badge tone="warn">simulated observations labelled</Badge>}>
           {impactChart.length ? (
             <ResponsiveContainer width="100%" height={230}>
               <BarChart data={impactChart} margin={{ left: -20 }}>
@@ -152,7 +155,7 @@ export default function CommandCenter() {
               </BarChart>
             </ResponsiveContainer>
           ) : <Empty>No impact metrics yet. Approve an idea and record planned values in Execution.</Empty>}
-        </Panel>
+        </Panel> */}
       </div>
 
       <div className="grid gap-4 xl:grid-cols-[1.2fr_1fr]">
