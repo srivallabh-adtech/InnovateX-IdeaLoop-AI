@@ -7,18 +7,46 @@ from datetime import datetime, timezone
 from sqlalchemy import (JSON, Boolean, Float, ForeignKey, Integer, String, Text,
                         create_engine, event)
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
+from sqlalchemy.pool import QueuePool
 
 DB_PATH = os.environ.get("NEXUS_DB", os.path.join(os.path.dirname(__file__), "..", "nexus.db"))
-engine = create_engine(f"sqlite:///{os.path.abspath(DB_PATH)}",
-                       connect_args={"check_same_thread": False})
+
+# Turso (https://turso.tech), for the deployed server: set TURSO_DATABASE_URL and TURSO_AUTH_TOKEN (e.g. in
+# Render's environment) and all data is kept there instead of the local file, so nothing is lost when the
+# host restarts or redeploys and wipes its disk. Not set (e.g. on a developer's PC): the local file is used.
+TURSO_URL = (os.environ.get("TURSO_DATABASE_URL") or os.environ.get("NEXUS_TURSO_URL") or "").strip()
+TURSO_TOKEN = (os.environ.get("TURSO_AUTH_TOKEN") or os.environ.get("NEXUS_TURSO_TOKEN") or "").strip()
+
+if TURSO_URL:
+    import turso_serverless
+
+    from . import turso_dialect   # registers "sqlite+nexus_turso"
+    engine = create_engine("sqlite+nexus_turso://",
+                           creator=lambda: turso_serverless.connect(TURSO_URL, auth_token=TURSO_TOKEN),
+                           poolclass=QueuePool, pool_size=5, max_overflow=10,
+                           pool_pre_ping=True, pool_recycle=240)   # Turso drops idle sessions
+else:
+    engine = create_engine(f"sqlite:///{os.path.abspath(DB_PATH)}",
+                           connect_args={"check_same_thread": False})
 
 
 @event.listens_for(engine, "connect")
 def _pragmas(conn, _):
     cur = conn.cursor()
-    cur.execute("PRAGMA journal_mode=WAL")
-    cur.execute("PRAGMA foreign_keys=ON")
-    cur.close()
+    try:
+        if not TURSO_URL:   # Turso manages its own journal
+            cur.execute("PRAGMA journal_mode=WAL")
+        cur.execute("PRAGMA foreign_keys=ON")
+    except Exception:
+        if not TURSO_URL:
+            raise
+    finally:
+        cur.close()
+
+
+def database_label() -> str:
+    """Where the data is kept, for the startup log (never the token)."""
+    return f"Turso ({TURSO_URL.split('?')[0]})" if TURSO_URL else os.path.abspath(DB_PATH)
 
 
 SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)

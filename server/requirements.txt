@@ -12,4 +12,5 @@ openpyxl>=3.1             # reads .xlsx files for Excel import
 faster-whisper>=1.1       # speech-to-text (Whisper small.en, runs on CPU)
 av>=13                    # decodes desktop voice recordings (webm/opus) to audio for Whisper
 cryptography>=43          # encrypts the AI providers' API keys saved in the database
+turso_serverless>=0.1.0   # Turso (hosted database) when TURSO_DATABASE_URL is set; pure Python, no other packages
 pytest>=8.3               # tests only (server/tests)

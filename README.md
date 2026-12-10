@@ -130,8 +130,8 @@ The API (root directory `server`) and the web portal (root directory `web`) also
 
 * **AI:** the built-in AI comes with a local install (the bundled models are a Windows build), so a hosted server such as Render has none. Until an admin picks a provider such as Google Gemini for each service on **AI Settings** and enters its API key, the portal says "AI is not set up yet" and explains this.
 * **Email:** Render's free tier blocks the email ports (25, 465, 587), so on Render Nexus sends email through [Brevo](https://www.brevo.com)'s HTTPS API instead of SMTP (free: 300 emails a day). Set `NEXUS_MAIL_API_KEY` (a Brevo API key) and `NEXUS_MAIL_FROM` (a sender verified in Brevo, e.g. `Nexus IdeaLoop <you@example.com>`); see `server/mail.env.example`. Elsewhere SMTP works as before.
-* **Settings on the API service:** `NEXUS_APP_URL` (the web portal's address, used in emails), `NEXUS_MAIL_API_KEY`, `NEXUS_MAIL_FROM`, and optionally `NEXUS_SECRET` (see above).
-* **Limit:** the free tier's disk is wiped on every restart and deploy, so users, ideas and AI Settings start again from the demo data each time, and everyone is signed out. Setting `NEXUS_SECRET` alone does not keep the data.
+* **Settings on the API service:** `NEXUS_APP_URL` (the web portal's address, used in emails), `NEXUS_MAIL_API_KEY`, `NEXUS_MAIL_FROM`, `NEXUS_SECRET` (see above), and `TURSO_DATABASE_URL` + `TURSO_AUTH_TOKEN` (below).
+* **Keeping the data:** the free tier's disk is wiped on every restart and deploy. Set `TURSO_DATABASE_URL` (`libsql://…`) and `TURSO_AUTH_TOKEN` and the API keeps users, ideas and AI Settings in a [Turso](https://turso.tech) database instead of `nexus.db` (the start-up log says `Nexus data: Turso (…)`); the first start creates the tables and the demo users. Also set `NEXUS_SECRET`, or every restart signs everyone out and makes the saved API keys unreadable. Create the Turso database in the region closest to the Render service: every query is a request to Turso. Without these settings, users, ideas and AI Settings start again from the demo data on each restart. On a PC the local `nexus.db` is used as before.
 
 ## Known limits
 

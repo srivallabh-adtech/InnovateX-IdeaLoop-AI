@@ -31,6 +31,8 @@ SECRET = auth.SECRET
 
 @asynccontextmanager
 async def lifespan(_app):
+    from .models import database_label
+    print(f"Nexus data: {database_label()}", flush=True)
     init_db()
     aiconfig.load()              # the AI providers chosen on AI Settings (default: the built-in models)
     runtime.start_background()   # built-in llama.cpp, for the services that use it: downloads models once, then starts them
