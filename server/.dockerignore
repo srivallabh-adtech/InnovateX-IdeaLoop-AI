@@ -1,0 +1,17 @@
+# Kept out of the API image: local environment, data, secrets and downloaded AI models
+.venv/
+**/__pycache__/
+*.db
+*.db-shm
+*.db-wal
+.secret
+mail.env
+outbox/
+demo-logins.txt
+tests/
+.pytest_cache/
+runtime/llama/
+runtime/llama.tmp/
+runtime/models/
+runtime/logs/
+runtime/downloads/

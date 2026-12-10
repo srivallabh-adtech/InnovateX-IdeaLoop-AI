@@ -1,0 +1,6 @@
+# Kept out of the web image's build context: installed packages and earlier builds (the image builds its own)
+node_modules/
+.next/
+.next-standalone/
+tsconfig.tsbuildinfo
+npm-debug.log*
